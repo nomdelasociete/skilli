@@ -163,6 +163,12 @@ final class MeetingVoicesTests: XCTestCase {
         XCTAssertEqual(names["s2"], "Camille")
     }
 
+    func testPastedInviteesUseDisplayNamesAndKeepUnlabelledAddresses() {
+        let pasted = "  Margot Martin <margot@example.com>  \r\n\r\n MARGOT  MARTIN\n<martaing@example.com>\nCamille"
+        XCTAssertEqual(MeetingVoices.inviteeNames(from: pasted), ["Margot Martin", "martaing@example.com", "Camille"])
+        XCTAssertTrue(MeetingVoices.inviteeNames(from: " \n\t").isEmpty)
+    }
+
     func testOfferedNamesPutTheUsersFirstForMeThenTheAttendeesNotGivenThenTheGiven() {
         let lines = [line(.me, "a", at: 0), line(.them, "b", at: 1), line(.them(2), "c", at: 2)]
         let names = ["me": "Me", "them": "Paul Arnaud", "them2": "Them 2"]

@@ -163,6 +163,8 @@ public struct MeetingRecord: Codable, Equatable, Sendable {
     /// The speakers' names: "me" and "them" until the user names them.
     public var speakers: [String: String]
     public var attendees: [String]
+    /// Names the user imported for the Rename menu. Calendar invitees and recap recipients are kept separately.
+    public var importedInviteeNames: [String]?
     public var chapters: [Chapter]
     public var pauses: [Pause]
     /// The other side's words the microphone heard again (no headphones),

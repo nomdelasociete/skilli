@@ -576,7 +576,9 @@ Your meetings recorded on this Mac, both sides, then written out.
   (a click, ↑ ↓), ↩ edits its words in place, ⇥ gives it to the next
   speaker (⇧⇥ the one before), ⌘⌫ deletes it (⌘Z for 10 s), ⌥↩ or a
   click on a speaker's name renames it: the attendees first, and a name
-  another speaker has makes the two one (Me is kept). ⌘Z and ⇧⌘Z undo
+  another speaker has makes the two one (Me is kept). **Import Invitees…**
+  saves a pasted list of names or email addresses as rename suggestions for
+  that recording. ⌘Z and ⇧⌘Z undo
   and redo while the window is open; every change is written at once.
   **Transcribe Again…** in the language and with the engine picked (one
   asked as skil.li quits is made at the next launch). **Rename…** in its

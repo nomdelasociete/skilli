@@ -96,7 +96,10 @@ Them 1, Them 2…, until you name them).
   in ⌘⇥, its dot a red recording light. Click it to come back to the
   window.
 - **Click a line** to play from there.
-- **Name a speaker**: click the name (or ⌥↩), pick from the attendees.
+- **Name a speaker**: click the name (or ⌥↩), then pick from the invitees.
+  If the Rename menu shows only a group name, choose **Import Invitees…**
+  and paste the expanded guest list, one name or email address per line.
+  **Save** adds those names to the menu for this recording.
 - **Fix a line**: select it, ↩ edits its words, ⇥ gives it to the next
   speaker, ⌘⌫ deletes it. ⌘Z undoes.
 - **⌘K** for more, sent to your SI only when you pick it, and only the

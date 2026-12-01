@@ -32812,6 +32812,19 @@ final class SelfTest {
         await pause(300)
         await captureGuide("recorder-actions", [controller.nsWindow])
         controller.closeActions()
+        controller.showInviteeImport()
+        guard await waitUntil(timeout: 2, { controller.nsWindow.attachedSheet?.firstResponder is NSTextView }) != nil,
+              let sheet = controller.nsWindow.attachedSheet,
+              let editor = sheet.firstResponder as? NSTextView,
+              let save = sheet.defaultButtonCell?.controlView as? NSButton else {
+            return guideMissing("recorder-import-invitees", "the invitee editor was not ready")
+        }
+        let name = "Camille Durand"
+        editor.string = name
+        await captureGuide("recorder-import-invitees", [controller.nsWindow, sheet])
+        save.performClick(nil)
+        let saved = await waitUntil(timeout: 2, { center.recordings.read(folder)?.importedInviteeNames == [name] })
+        record("Invitee names are saved with the recording", saved != nil, "saved \(saved != nil)", nil)
     }
 
     /// Three window layouts of invented windows on this Mac's display
