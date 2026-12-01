@@ -212,23 +212,46 @@ public enum MeetingVoices {
         return Renamed(moved: moved, namesBefore: before, namesAfter: names, joined: kept)
     }
 
-    /// A guest list pasted one name or address per line. A display name
-    /// followed by an address uses the name in the Rename menu.
+    /// A pasted guest list, either one name per line or copied email recipients.
     public static func inviteeNames(from text: String) -> [String] {
-        let lines = text.split(whereSeparator: \.isNewline)
         var names: [String] = []
-        for line in lines {
-            var name = line.trimmingCharacters(in: .whitespaces)
-            if let address = name.lastIndex(of: "<"), name.hasSuffix(">"),
-               name[address...].contains("@") {
-                let displayName = name[..<address].trimmingCharacters(in: .whitespaces)
-                name = displayName.isEmpty ? String(name[name.index(after: address)..<name.index(before: name.endIndex)]) : displayName
+        for line in text.split(whereSeparator: \.isNewline) {
+            let line = line.trimmingCharacters(in: .whitespaces)
+            let recipients = URLComponents(string: line).flatMap { url in
+                url.scheme?.lowercased() == "mailto" ? url.path : nil
+            } ?? line
+            // Separators inside quoted display names and angle addresses are literal.
+            let fields = recipients.matches(of: /(?:"(?:[^"\\]|\\.)*"|<[^<>]*>|[^,;"<>])+/)
+                .map { $0.output.trimmingCharacters(in: .whitespaces) }
+            let addressed = fields.compactMap { field -> String? in
+                guard let match = field.wholeMatch(of: /(?:(.*?)\s*<([^\s<>@,;]+@[^\s<>@,;]+)>|([^\s<>@,;]+@[^\s<>@,;]+))/) else { return nil }
+                let display = match.1?.trimmingCharacters(in: .whitespaces) ?? ""
+                guard !display.isEmpty else { return String(match.2 ?? match.3 ?? "") }
+                if display.hasPrefix("\""), display.hasSuffix("\"") {
+                    return String(display.dropFirst().dropLast()).replacingOccurrences(of: #"\\""#, with: "\"")
+                }
+                return display
             }
-            if !name.isEmpty, !names.contains(where: { sameName($0, name) }) {
+            let candidates = !addressed.isEmpty && addressed.count == fields.count ? addressed : [line]
+            for name in candidates where !name.isEmpty && !names.contains(where: { sameName($0, name) }) {
                 names.append(name)
             }
         }
         return names
+    }
+
+    /// Combine the imported names with the event's individuals, or the recording's snapshot
+    /// when the calendar is unavailable. A group has no voice of its own.
+    public static func inviteeNames(for record: MeetingRecord, event: AgendaEvent?) -> [String] {
+        let current = event?.attendees.compactMap { attendee -> String? in
+            guard !attendee.isGroup else { return nil }
+            return attendee.name.isEmpty ? attendee.email : attendee.name
+        } ?? []
+        let groups = event?.attendees.filter(\.isGroup) ?? []
+        let calendarNames = current.isEmpty ? record.attendees.filter { saved in
+            !groups.contains { sameName(saved, $0.name) || $0.email.map { sameName(saved, $0) } == true }
+        } : current
+        return (record.importedInviteeNames ?? []) + calendarNames
     }
 
     /// The names a speaker is offered, in their order (docs/meeting-recorder-views.md,

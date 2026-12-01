@@ -344,6 +344,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard contactBook.isAllowed, let me = await contactBook.me() else { return [] }
             return me.emails.map(\.value)
         }
+        center.calendarOccurrence = { [weak self] link in self?.calendarBook.occurrence(for: link) }
         followUps.eventAddresses = { [weak self] link in
             guard let self, self.calendarBook.isAllowed else { return [] }
             let event = self.calendarBook.events(from: link.start.addingTimeInterval(-1), to: link.end.addingTimeInterval(1)).first { $0.id == link.id }

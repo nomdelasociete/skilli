@@ -97,9 +97,11 @@ Them 1, Them 2…, until you name them).
   window.
 - **Click a line** to play from there.
 - **Name a speaker**: click the name (or ⌥↩), then pick from the invitees.
-  If the Rename menu shows only a group name, choose **Import Invitees…**
-  and paste the expanded guest list, one name or email address per line.
-  **Save** adds those names to the menu for this recording.
+  The Rename menu checks the linked calendar occurrence even on older recordings.
+  If your calendar only shares the group with macOS, expand it in your calendar,
+  copy the guest list and paste it into **Import Invitees…**. You can also enter
+  one name per line. **Save** adds the names to this recording's Rename menu
+  immediately.
 - **Fix a line**: select it, ↩ edits its words, ⇥ gives it to the next
   speaker, ⌘⌫ deletes it. ⌘Z undoes.
 - **⌘K** for more, sent to your SI only when you pick it, and only the
@@ -114,7 +116,7 @@ Them 1, Them 2…, until you name them).
   showing how it went. The one picked to run after each transcript is
   said in the window: when it ran, and its last line.
 
-![The Import Invitees dialog in a recording](images/recorder-import-invitees.png "Paste one name or email address per line.")
+![The Import Invitees dialog in a recording](images/recorder-import-invitees.png "Paste the copied guest list, or enter one name per line.")
 
 ![A recording's ⌘K: Summary, Chapters, Action Items to Reminders, Recap Mail to the Attendees and Ask About This Meeting by Claude, then Transcribe Again, Rename, Show in Finder, Copy Transcript and Delete Recording](images/recorder-actions.png "Your SI's actions first, sent only when you pick one.")
 
