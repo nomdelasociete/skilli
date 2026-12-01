@@ -1003,8 +1003,8 @@ final class RecordingWindowController: NSObject, NSWindowDelegate {
         view.select(line)
         let voice = draft.lines[line].speaker
         let current = MeetingVoices.name(of: voice, in: draft.names)
-        let offered = MeetingVoices.offered(for: voice, lines: draft.lines, names: draft.names, attendees: record.attendees,
-                                            ownName: ownName)
+        let invitees = (record.importedInviteeNames ?? []) + record.attendees
+        let offered = MeetingVoices.offered(for: voice, lines: draft.lines, names: draft.names, attendees: invitees, ownName: ownName)
         let menu = NSMenu()
         menu.autoenablesItems = false
         let title = menu.addItem(withTitle: "Rename “\(current)”", action: nil, keyEquivalent: "")
@@ -1026,10 +1026,49 @@ final class RecordingWindowController: NSObject, NSWindowDelegate {
         let other = menu.addItem(withTitle: "Other Name…", action: #selector(otherName(_:)), keyEquivalent: "")
         other.target = self
         other.representedObject = RenamePick(line: line, name: current)
+        let importInvitees = menu.addItem(withTitle: "Import Invitees…", action: #selector(showInviteeImport), keyEquivalent: "")
+        importInvitees.target = self
         renameMenu = menu
         let at = point ?? view.speakerPoint(ofLine: line)
         menu.popUp(positioning: nil, at: at, in: view)
         renameMenu = nil
+    }
+
+    @objc func showInviteeImport() {
+        guard linesShown, window.attachedSheet == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Import Invitees"
+        alert.informativeText = "Paste the names or email addresses from this meeting’s guest list, one per line."
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        let scroll = NSTextView.scrollableTextView()
+        scroll.frame.size = NSSize(width: 350, height: 140)
+        guard let editor = scroll.documentView as? NSTextView else { return }
+        editor.isRichText = false
+        editor.isAutomaticQuoteSubstitutionEnabled = false
+        editor.isAutomaticDashSubstitutionEnabled = false
+        editor.setAccessibilityLabel("Invitees")
+        editor.string = (record.importedInviteeNames ?? []).joined(separator: "\n")
+        alert.accessoryView = scroll
+        alert.window.initialFirstResponder = editor
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            self?.saveInviteeNames(MeetingVoices.inviteeNames(from: editor.string))
+        }
+    }
+
+    private func saveInviteeNames(_ names: [String]) {
+        guard linesShown else { return }
+        let url = folder.appendingPathComponent(Recordings.record)
+        do {
+            var updated = try MeetingRecord.decode(Data(contentsOf: url))
+            updated.importedInviteeNames = names.isEmpty ? nil : names
+            try updated.encoded().write(to: url, options: .atomic)
+            record = updated
+        } catch {
+            let alert = NSAlert(error: error)
+            alert.beginSheetModal(for: window)
+        }
     }
 
     private final class RenamePick: NSObject {

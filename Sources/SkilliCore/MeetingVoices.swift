@@ -212,6 +212,25 @@ public enum MeetingVoices {
         return Renamed(moved: moved, namesBefore: before, namesAfter: names, joined: kept)
     }
 
+    /// A guest list pasted one name or address per line. A display name
+    /// followed by an address uses the name in the Rename menu.
+    public static func inviteeNames(from text: String) -> [String] {
+        let lines = text.split(whereSeparator: \.isNewline)
+        var names: [String] = []
+        for line in lines {
+            var name = line.trimmingCharacters(in: .whitespaces)
+            if let address = name.lastIndex(of: "<"), name.hasSuffix(">"),
+               name[address...].contains("@") {
+                let displayName = name[..<address].trimmingCharacters(in: .whitespaces)
+                name = displayName.isEmpty ? String(name[name.index(after: address)..<name.index(before: name.endIndex)]) : displayName
+            }
+            if !name.isEmpty, !names.contains(where: { sameName($0, name) }) {
+                names.append(name)
+            }
+        }
+        return names
+    }
+
     /// The names a speaker is offered, in their order (docs/meeting-recorder-views.md,
     /// "Rename"): for Me, the user's own name first; then the attendees no
     /// speaker has yet; then the names already given (a merge), each once.
