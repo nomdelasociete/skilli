@@ -26,6 +26,15 @@ final class PrivacyMapTests: XCTestCase {
         return setup
     }
 
+    func testGroupInviteeLookupIsDisclosedOnlyWhenConnected() {
+        var setup = PrivacyMap.Setup()
+        XCTAssertTrue(ids(.googleGroups, setup).isEmpty)
+        setup.googleGroups = true
+        XCTAssertEqual(ids(.googleGroups, setup), ["groupInvitees"])
+        XCTAssertTrue(PrivacyMap.line(for: "calendar", setup)?.text.contains("Google Workspace") == true)
+        XCTAssertTrue(PrivacyMap.line(for: "recorder", setup)?.text.contains("Google Workspace") == true)
+    }
+
     private func section(_ destination: PrivacyMap.Destination, _ setup: PrivacyMap.Setup) -> PrivacyMap.Section {
         PrivacyMap.sections(for: setup).first { $0.destination == destination }!
     }

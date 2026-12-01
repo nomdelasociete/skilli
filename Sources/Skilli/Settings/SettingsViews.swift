@@ -28,6 +28,7 @@ struct SettingsContext {
     var skillies: () -> [ScriptCommand] = { [] }
     /// Every calendar by account, for Settings → Calendar.
     var calendarAccounts: () -> [CalendarAccount] = { [] }
+    var googleGroups: GoogleGroupBook?
     /// The reminder lists, for Settings → Reminders.
     var reminderLists: () -> [String] = { [] }
     /// The user's own card in Contacts (Settings → Your Details).

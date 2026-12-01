@@ -202,6 +202,25 @@ final class MeetingVoicesTests: XCTestCase {
         XCTAssertEqual(MeetingVoices.inviteeNames(for: saved, event: groupOnly), ["Ana"])
     }
 
+    func testDirectoryRosterReplacesGroupAliasForNewAndOlderRecordings() throws {
+        let start = Date(timeIntervalSince1970: 100_000)
+        let group = AgendaEvent.Attendee(name: "Team Nimbus", email: "Team@Example.com")
+        let direct = AgendaEvent.Attendee(name: "Camille", email: "camille@example.com")
+        var meeting = MeetingRecord(title: "Weekly", started: start, language: "en-US", recorder: nil)
+        meeting.attendees = ["Team Nimbus", "Camille"]
+        meeting.importedInviteeNames = ["Ana"]
+        let event = AgendaEvent(id: "weekly", title: "Weekly", start: start, end: start.addingTimeInterval(1800),
+                                attendees: [group, direct])
+        let expanded = MeetingVoices.GroupInvitees(attendees: event.attendees,
+            memberships: ["team@example.com": ["margot@example.com", "CAMILLE@example.com", "paul@example.com"]],
+            contactNames: ["margot@example.com": "Margot Martin"])
+        let saved = try JSONDecoder().decode(MeetingVoices.GroupInvitees.self, from: JSONEncoder().encode(expanded))
+        let names = ["Ana", "Camille", "Margot Martin", "paul@example.com"]
+        XCTAssertEqual(MeetingVoices.inviteeNames(for: meeting, event: event, expanded: expanded), names)
+        XCTAssertEqual(MeetingVoices.inviteeNames(for: meeting, event: nil, expanded: saved), names)
+        XCTAssertEqual(MeetingVoices.inviteeNames(for: meeting, event: nil), ["Ana", "Team Nimbus", "Camille"])
+    }
+
     func testOfferedNamesPutTheUsersFirstForMeThenTheAttendeesNotGivenThenTheGiven() {
         let lines = [line(.me, "a", at: 0), line(.them, "b", at: 1), line(.them(2), "c", at: 2)]
         let names = ["me": "Me", "them": "Paul Arnaud", "them2": "Them 2"]

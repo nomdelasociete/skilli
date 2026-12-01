@@ -30,6 +30,7 @@ final class RecorderCenter {
     /// Joins a meeting's call (the calendar's Join).
     var join: (AgendaEvent) -> Void = { _ in }
     var calendarOccurrence: (MeetingRecord.EventLink) -> AgendaEvent? = { _ in nil }
+    var expandGroupInvitees: ([AgendaEvent.Attendee]) async -> MeetingVoices.GroupInvitees? = { _ in nil }
     /// The recordings moving to another folder now (Settings → Recorder),
     /// how far: no recording starts meanwhile (its folder would be left
     /// behind).
@@ -666,6 +667,12 @@ final class RecorderCenter {
     /// A recording started from `reading`: its call watched for its end.
     private func began(_ reading: MeetingMoment.Reading) {
         self.reading = reading
+        if let folder = recorder.folder, let event = reading.event, !event.attendees.isEmpty {
+            Task { [weak self] in
+                guard let self, let invitees = await self.expandGroupInvitees(event.attendees) else { return }
+                try? self.recordings.writeGroupInvitees(invitees, to: folder)
+            }
+        }
         watch = CallEndWatch(appGrace: watchTimings.appGrace, quietFor: watchTimings.quietFor)
         callApp = nil
         callWindow = nil
@@ -944,6 +951,13 @@ final class RecorderCenter {
             if isBeingMade(folder) { show(window, record, folder) }
         }
         window.present()
+        if record.importedInviteeNames?.isEmpty != false, recordings.groupInvitees(in: folder) == nil,
+           let event = record.event.flatMap(calendarOccurrence), !event.attendees.isEmpty {
+            Task { [weak self, weak window] in
+                guard let self, let invitees = await self.expandGroupInvitees(event.attendees) else { return }
+                window?.suggestedGroupInvitees = invitees
+            }
+        }
         if let at { window.play(from: at) }
     }
 
@@ -1116,6 +1130,10 @@ final class RecorderCenter {
     private func makeWindow(_ folder: URL, record: MeetingRecord, transcript: MeetingTranscript.File?) -> RecordingWindowController {
         let window = RecordingWindowController(folder: folder, record: record, transcript: transcript, ownName: ownName)
         window.calendarOccurrence = { [weak self] in self?.calendarOccurrence($0) }
+        window.groupInvitees = { [weak self, weak window] in
+            guard let window else { return nil }
+            return self?.recordings.groupInvitees(in: window.folder)
+        }
         window.onClose = { [weak self] controller in self?.windows[Self.key(controller.folder)] = nil }
         window.onShowFolder = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
         window.onDelete = { [weak self] folder, record in

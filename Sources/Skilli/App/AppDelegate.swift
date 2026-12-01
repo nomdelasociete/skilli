@@ -250,6 +250,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The user's calendars (the self-test's own events, in memory, when it
     /// runs).
     private let calendarBook = CalendarBook()
+    private lazy var googleGroupBook = GoogleGroupBook()
     /// The user's reminders (the self-test's own, in memory, when it runs).
     private let reminderBook = ReminderBook()
     /// The user's GitHub: pull requests and notifications (the self-test
@@ -345,6 +346,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return me.emails.map(\.value)
         }
         center.calendarOccurrence = { [weak self] link in self?.calendarBook.occurrence(for: link) }
+        center.expandGroupInvitees = { [weak self] attendees in
+            guard let self, calendarBook.readsTheMac else { return nil }
+            let memberships = await googleGroupBook.members(for: attendees.compactMap(\.email))
+            guard !memberships.isEmpty else { return nil }
+            var names: [String: String] = [:]
+            for contact in await contactBook.records() {
+                for email in contact.emails where !contact.name.isEmpty {
+                    let address = email.value.lowercased()
+                    if names[address] == nil { names[address] = contact.name }
+                }
+            }
+            return MeetingVoices.GroupInvitees(attendees: attendees, memberships: memberships, contactNames: names)
+        }
         followUps.eventAddresses = { [weak self] link in
             guard let self, self.calendarBook.isAllowed else { return [] }
             let event = self.calendarBook.events(from: link.start.addingTimeInterval(-1), to: link.end.addingTimeInterval(1)).first { $0.id == link.id }
@@ -2291,6 +2305,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         context.recentProjects = { [editorProjects] in editorProjects.all() }
         context.skillies = { [scriptLibrary] in scriptLibrary.all() }
         context.calendarAccounts = { [calendarBook] in calendarBook.calendarAccounts() }
+        if calendarBook.readsTheMac { context.googleGroups = googleGroupBook }
         context.reminderLists = { [reminderBook] in reminderBook.listNames() }
         context.myCard = { [contactBook] in await contactBook.me() }
         context.contactNamed = { [contactBook] words in await contactBook.person(named: words) }

@@ -63,6 +63,8 @@ final class RecordingWindowController: NSObject, NSWindowDelegate {
     var onTranscribeAgain: ((URL, MeetingRecord, TranscriptEngine) -> Void)?
     /// The linked calendar occurrence as it is now, for Rename suggestions.
     var calendarOccurrence: (MeetingRecord.EventLink) -> AgendaEvent? = { _ in nil }
+    var groupInvitees: () -> MeetingVoices.GroupInvitees? = { nil }
+    var suggestedGroupInvitees: MeetingVoices.GroupInvitees?
     /// A line deleted: its words, and how to bring it back (false: it
     /// could not be).
     var onDeleteLine: ((String, @escaping @MainActor () -> Bool) -> Void)?
@@ -1005,7 +1007,8 @@ final class RecordingWindowController: NSObject, NSWindowDelegate {
         view.select(line)
         let voice = draft.lines[line].speaker
         let current = MeetingVoices.name(of: voice, in: draft.names)
-        let invitees = MeetingVoices.inviteeNames(for: record, event: record.event.flatMap(calendarOccurrence))
+        let invitees = MeetingVoices.inviteeNames(for: record, event: record.event.flatMap(calendarOccurrence),
+                                                  expanded: groupInvitees() ?? suggestedGroupInvitees)
         let offered = MeetingVoices.offered(for: voice, lines: draft.lines, names: draft.names, attendees: invitees, ownName: ownName)
         let menu = NSMenu()
         menu.autoenablesItems = false

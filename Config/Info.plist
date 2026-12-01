@@ -36,6 +36,10 @@
 	<!-- Search GIFs: skil.li's Klipy key, empty unless script/release/build.sh gives it. -->
 	<key>SkilliKlipyKey</key>
 	<string>$(SKILLI_KLIPY_KEY)</string>
+	<key>SkilliGoogleGroupsClientID</key>
+	<string>$(SKILLI_GOOGLE_GROUPS_CLIENT_ID)</string>
+	<key>SkilliGoogleGroupsClientSecret</key>
+	<string>$(SKILLI_GOOGLE_GROUPS_CLIENT_SECRET)</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUAllowsAutomaticUpdates</key>

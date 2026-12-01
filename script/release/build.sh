@@ -51,6 +51,7 @@ xcodebuild \
   -derivedDataPath "$DIST/DerivedData" \
   CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_IDENTITY="Developer ID Application" \
   SKILLI_UPDATE_FEED_URL="$FEED_URL" SKILLI_SPARKLE_PUBLIC_ED_KEY="$public_key" SKILLI_KLIPY_KEY="$klipy_key" \
+  SKILLI_GOOGLE_GROUPS_CLIENT_ID="${SKILLI_GOOGLE_GROUPS_CLIENT_ID:-}" SKILLI_GOOGLE_GROUPS_CLIENT_SECRET="${SKILLI_GOOGLE_GROUPS_CLIENT_SECRET:-}" \
   ${version[@]+"${version[@]}"} \
   archive | tail -n 3
 xcodebuild -exportArchive -archivePath "$DIST/Skilli.xcarchive" -exportPath "$DIST/export.noindex" \

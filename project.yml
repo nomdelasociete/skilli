@@ -87,6 +87,8 @@ targets:
         SKILLI_SPARKLE_PUBLIC_ED_KEY: ""
         # skil.li's Klipy key (Search GIFs); never in the repository.
         SKILLI_KLIPY_KEY: ""
+        SKILLI_GOOGLE_GROUPS_CLIENT_ID: ""
+        SKILLI_GOOGLE_GROUPS_CLIENT_SECRET: ""
         PRODUCT_MODULE_NAME: Skilli
         PRODUCT_BUNDLE_IDENTIFIER: com.nomdelasociete.Skilli
         GENERATE_INFOPLIST_FILE: YES

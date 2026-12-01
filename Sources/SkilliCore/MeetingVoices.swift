@@ -240,18 +240,46 @@ public enum MeetingVoices {
         return names
     }
 
+    public struct GroupInvitees: Codable, Equatable, Sendable {
+        public let groups: [String]
+        public let members: [String]
+
+        public init(attendees: [AgendaEvent.Attendee], memberships: [String: [String]], contactNames: [String: String]) {
+            var groups: [String] = []
+            var members: [String] = []
+            var seen = Set(attendees.compactMap { attendee -> String? in
+                guard let address = attendee.email?.lowercased(), memberships[address]?.isEmpty != false else { return nil }
+                return address
+            })
+            for attendee in attendees {
+                guard let address = attendee.email?.lowercased(), let group = memberships[address], !group.isEmpty else { continue }
+                groups += [attendee.name, address]
+                for member in group where seen.insert(member.lowercased()).inserted {
+                    members.append(contactNames[member.lowercased()] ?? member)
+                }
+            }
+            self.groups = groups
+            self.members = members
+        }
+    }
+
     /// Combine the imported names with the event's individuals, or the recording's snapshot
     /// when the calendar is unavailable. A group has no voice of its own.
-    public static func inviteeNames(for record: MeetingRecord, event: AgendaEvent?) -> [String] {
+    public static func inviteeNames(for record: MeetingRecord, event: AgendaEvent?, expanded: GroupInvitees? = nil) -> [String] {
         let current = event?.attendees.compactMap { attendee -> String? in
-            guard !attendee.isGroup else { return nil }
+            guard !attendee.isGroup, !(expanded?.groups.contains(where: { group in
+                sameName(attendee.name, group) || attendee.email.map { sameName($0, group) } == true
+            }) ?? false) else { return nil }
             return attendee.name.isEmpty ? attendee.email : attendee.name
         } ?? []
         let groups = event?.attendees.filter(\.isGroup) ?? []
         let calendarNames = current.isEmpty ? record.attendees.filter { saved in
             !groups.contains { sameName(saved, $0.name) || $0.email.map { sameName(saved, $0) } == true }
         } : current
-        return (record.importedInviteeNames ?? []) + calendarNames
+        let individuals = calendarNames.filter { name in
+            !(expanded?.groups.contains { sameName(name, $0) } ?? false)
+        }
+        return (record.importedInviteeNames ?? []) + individuals + (expanded?.members ?? [])
     }
 
     /// The names a speaker is offered, in their order (docs/meeting-recorder-views.md,
