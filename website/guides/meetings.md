@@ -114,6 +114,8 @@ Them 1, Them 2…, until you name them).
   showing how it went. The one picked to run after each transcript is
   said in the window: when it ran, and its last line.
 
+![The Import Invitees dialog in a recording](images/recorder-import-invitees.png "Paste one name or email address per line.")
+
 ![A recording's ⌘K: Summary, Chapters, Action Items to Reminders, Recap Mail to the Attendees and Ask About This Meeting by Claude, then Transcribe Again, Rename, Show in Finder, Copy Transcript and Delete Recording](images/recorder-actions.png "Your SI's actions first, sent only when you pick one.")
 
 **Better transcription**: Settings → Recorder offers a 1.6 GB download
