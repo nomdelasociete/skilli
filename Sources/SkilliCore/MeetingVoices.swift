@@ -212,21 +212,97 @@ public enum MeetingVoices {
         return Renamed(moved: moved, namesBefore: before, namesAfter: names, joined: kept)
     }
 
-    /// A guest list pasted one name or address per line. A display name
-    /// followed by an address uses the name in the Rename menu.
+    /// A pasted guest list, either one name per line or copied email recipients.
     public static func inviteeNames(from text: String) -> [String] {
-        let lines = text.split(whereSeparator: \.isNewline)
         var names: [String] = []
-        for line in lines {
-            var name = line.trimmingCharacters(in: .whitespaces)
-            if let address = name.lastIndex(of: "<"), name.hasSuffix(">"),
-               name[address...].contains("@") {
-                let displayName = name[..<address].trimmingCharacters(in: .whitespaces)
-                name = displayName.isEmpty ? String(name[name.index(after: address)..<name.index(before: name.endIndex)]) : displayName
+        for line in text.split(whereSeparator: \.isNewline) {
+            let line = line.trimmingCharacters(in: .whitespaces)
+            let recipients = URLComponents(string: line).flatMap { url in
+                url.scheme?.lowercased() == "mailto" ? url.path : nil
+            } ?? line
+            // Separators inside quoted display names and angle addresses are literal.
+            let fields = recipients.matches(of: /(?:"(?:[^"\\]|\\.)*"|<[^<>]*>|[^,;"<>])+/)
+                .map { $0.output.trimmingCharacters(in: .whitespaces) }
+            let parsed = fields.map { field -> (name: String, hasAddress: Bool) in
+                let address = field.wholeMatch(of: /(?:(.*?)\s*<([^\s<>@,;]+@[^\s<>@,;]+)>|([^\s<>@,;]+@[^\s<>@,;]+))/)
+                var name = field
+                if let address {
+                    let display = address.1?.trimmingCharacters(in: .whitespaces) ?? ""
+                    name = display.isEmpty ? String(address.2 ?? address.3 ?? "") : display
+                }
+                if name.hasPrefix("\""), name.hasSuffix("\"") {
+                    name = String(name.dropFirst().dropLast()).replacingOccurrences(of: #"\""#, with: "\"")
+                }
+                return (name, address != nil)
             }
-            if !name.isEmpty, !names.contains(where: { sameName($0, name) }) {
+            // An address identifies a recipient list. Keep a plain name containing punctuation whole.
+            let candidates = parsed.contains(where: \.hasAddress) ? parsed.map(\.name) : [line]
+            for name in candidates where !name.isEmpty && !names.contains(where: { sameName($0, name) }) {
                 names.append(name)
             }
+        }
+        return names
+    }
+
+    public struct GroupInvitees: Codable, Equatable, Sendable {
+        public let groups: [String]
+        public let members: [String]
+        fileprivate let memberAddresses: [String]?
+
+        public init(attendees: [AgendaEvent.Attendee], memberships: [String: [String]], contactNames: [String: String]) {
+            var groups: [String] = []
+            var members: [String] = []
+            var memberAddresses: [String] = []
+            var seen = Set<String>()
+            var directNames: [String: String] = [:]
+            for attendee in attendees {
+                guard let address = attendee.email?.lowercased(), !attendee.name.isEmpty, memberships[address] == nil else { continue }
+                if directNames[address] == nil { directNames[address] = attendee.name }
+            }
+            for attendee in attendees {
+                guard let address = attendee.email?.lowercased(), let group = memberships[address], !group.isEmpty else { continue }
+                groups += [attendee.name, address]
+                for member in group {
+                    let email = member.lowercased()
+                    guard seen.insert(email).inserted else { continue }
+                    memberAddresses.append(email)
+                    members.append(directNames[email] ?? contactNames[email] ?? member)
+                }
+            }
+            self.groups = groups
+            self.members = members
+            self.memberAddresses = memberAddresses
+        }
+    }
+
+    /// Combine the imported names with the event's individuals, or the recording's snapshot
+    /// when the calendar is unavailable. A group has no voice of its own.
+    public static func inviteeNames(for record: MeetingRecord, event: AgendaEvent?, expanded: GroupInvitees? = nil) -> [String] {
+        var directEmails = Set<String>()
+        let current = event?.attendees.compactMap { attendee -> String? in
+            guard !attendee.isGroup, !(expanded?.groups.contains(where: { group in
+                sameName(attendee.name, group) || attendee.email.map { sameName($0, group) } == true
+            }) ?? false) else { return nil }
+            if let email = attendee.email { directEmails.insert(email.lowercased()) }
+            return attendee.name.isEmpty ? attendee.email : attendee.name
+        } ?? []
+        let groups = event?.attendees.filter(\.isGroup) ?? []
+        let calendarNames = current.isEmpty ? record.attendees.filter { saved in
+            !groups.contains { sameName(saved, $0.name) || $0.email.map { sameName(saved, $0) } == true }
+        } : current
+        let individuals = calendarNames.filter { name in
+            !(expanded?.groups.contains { sameName(name, $0) } ?? false)
+        }
+        var names: [String] = []
+        let members = expanded?.members.enumerated().compactMap { index, name -> String? in
+            if let addresses = expanded?.memberAddresses, addresses.indices.contains(index), directEmails.contains(addresses[index]) {
+                return nil
+            }
+            return name
+        } ?? []
+        for name in (record.importedInviteeNames ?? []) + individuals + members
+            where !names.contains(where: { sameName($0, name) }) {
+            names.append(name)
         }
         return names
     }

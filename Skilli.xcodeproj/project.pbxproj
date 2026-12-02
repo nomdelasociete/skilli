@@ -190,6 +190,7 @@
 		7378BD43E32A60BE48D0B173 /* WindowCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DF1716C0B1E382754467A1F /* WindowCapture.swift */; };
 		7400112E6C09F3155C883B07 /* MainThreadWatchdog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DEDEA0062E54ED519A1BEEC /* MainThreadWatchdog.swift */; };
 		742C4AA83210E079A752D39F /* HangWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D39685D10A77D22E20FF11F /* HangWatch.swift */; };
+		748B66FFFB2BD67C2104AFA6 /* GoogleGroupBook.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3685F914423CEE50F8ADB1B1 /* GoogleGroupBook.swift */; };
 		7758910C1694E8E46FDC0114 /* UsageStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE36CBB35C8CF9DC9EE3CBFD /* UsageStore.swift */; };
 		77CBBAC0433210F020230515 /* RelayCredentialVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C07BACC5E5AC60BA67B55B /* RelayCredentialVault.swift */; };
 		78DCC13782FCBB0FED17F4D3 /* SettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 107A0B51CA2C5E76D2F16B57 /* SettingsViews.swift */; };
@@ -523,6 +524,7 @@
 		32D8B8A28242A8E6CD37377B /* LauncherPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherPanel.swift; sourceTree = "<group>"; };
 		355CBCD36259A2FED93D46B8 /* SelfTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfTest.swift; sourceTree = "<group>"; };
 		35F16A6E47DF5357C2EF1C64 /* Apps */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Apps; path = Sources/Skilli/Resources/Apps; sourceTree = SOURCE_ROOT; };
+		3685F914423CEE50F8ADB1B1 /* GoogleGroupBook.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoogleGroupBook.swift; sourceTree = "<group>"; };
 		38407AD2B673477A12F0CFAC /* EmojiPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmojiPane.swift; sourceTree = "<group>"; };
 		38EA2F020CCA5B08429077BE /* MarkdownBlocks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownBlocks.swift; sourceTree = "<group>"; };
 		396CBE4A14F9C39C62B36FE6 /* LookPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LookPanel.swift; sourceTree = "<group>"; };
@@ -1380,6 +1382,7 @@
 				C7771A4932899B9EBA4EF5B1 /* FinderSelection.swift */,
 				AD55CF771A94AC50FDD50BF8 /* GitHubBook.swift */,
 				D216300F19E2A62AEA663F2E /* GitHubWorkflows.swift */,
+				3685F914423CEE50F8ADB1B1 /* GoogleGroupBook.swift */,
 				5EB2977D47F16E58FA8D87C4 /* Homebrew.swift */,
 				2B24E2B1AEAB526E9334DCF9 /* KeyboardCleaner.swift */,
 				CA5E85DA9E405DDB0989A160 /* LayoutEditor.swift */,
@@ -1895,6 +1898,7 @@
 				F0561599B671F7F732977D93 /* GitHubStripView.swift in Sources */,
 				224B318ADCDC3726B06ED19A /* GitHubWorkflows.swift in Sources */,
 				6A6E8B8CCECAA0E2B2039EF0 /* GlassCheck.swift in Sources */,
+				748B66FFFB2BD67C2104AFA6 /* GoogleGroupBook.swift in Sources */,
 				C3A409F5AFE009A590618CD3 /* HandoffLauncher.swift in Sources */,
 				D11E28E659E0B8AA9A8AF634 /* Homebrew.swift in Sources */,
 				316CACF9EE4C421B5EEF89B2 /* HyperKeyRemapper.swift in Sources */,
@@ -2263,6 +2267,8 @@
 				PRODUCT_MODULE_NAME = Skilli;
 				PRODUCT_NAME = Skilli;
 				SDKROOT = macosx;
+				SKILLI_GOOGLE_GROUPS_CLIENT_ID = "";
+				SKILLI_GOOGLE_GROUPS_CLIENT_SECRET = "";
 				SKILLI_KLIPY_KEY = "";
 				SKILLI_SPARKLE_PUBLIC_ED_KEY = "";
 				SKILLI_UPDATE_FEED_URL = "";
@@ -2335,6 +2341,8 @@
 				PRODUCT_MODULE_NAME = Skilli;
 				PRODUCT_NAME = Skilli;
 				SDKROOT = macosx;
+				SKILLI_GOOGLE_GROUPS_CLIENT_ID = "";
+				SKILLI_GOOGLE_GROUPS_CLIENT_SECRET = "";
 				SKILLI_KLIPY_KEY = "";
 				SKILLI_SPARKLE_PUBLIC_ED_KEY = "";
 				SKILLI_UPDATE_FEED_URL = "";

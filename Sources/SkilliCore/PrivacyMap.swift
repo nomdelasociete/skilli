@@ -9,7 +9,7 @@ import Foundation
 public enum PrivacyMap {
     /// Where it goes, in the pane's order.
     public enum Destination: String, CaseIterable, Sendable {
-        case claude, chatGPT, openAI, typeSafe, github, klipy, huggingFace, exchangeRates, websites, yours, apple
+        case claude, chatGPT, openAI, typeSafe, github, googleGroups, klipy, huggingFace, exchangeRates, websites, yours, apple
 
         public var title: String {
             switch self {
@@ -18,6 +18,7 @@ public enum PrivacyMap {
             case .openAI: "OpenAI API"
             case .typeSafe: "TypeSafe Jev"
             case .github: "GitHub"
+            case .googleGroups: "Google Workspace"
             case .klipy: "Klipy"
             case .huggingFace: "Hugging Face"
             case .exchangeRates: "Frankfurter and the ECB"
@@ -99,6 +100,12 @@ public enum PrivacyMap {
         sends: "A recording's transcript (its words, who said them and when), the text read on its screen, its title and date; never its sound or pictures.",
         when: "When you pick its summary, chapters, action items or recap mail in its window's ⌘K.",
         pane: "recorder")
+    // GoogleGroupBook (recordings linked to a calendar event).
+    public static let groupInvitees = Flow(
+        "groupInvitees", "Group invitees",
+        sends: "Invitee addresses in your connected Workspace domain or at googlegroups.com.",
+        when: "When a linked recording starts or you open an older recording without a saved guest list.",
+        pane: "calendar")
     // ComputerControl.plan → AIActionController.planSteps.
     public static let plannedSteps = Flow(
         "plannedSteps", "Thinking it through",
@@ -315,7 +322,7 @@ public enum PrivacyMap {
     /// Every flow, once.
     public static let all: [Flow] = [ask, commands, followUps, mail, fieldWords, plannedSteps, meetings, agent, scheduled, continueIn, rightsHelp]
         + deciding + [fallback, imagesCopied, imagesFolder, linkPreviews, github, githubActions, githubWorkflows, serverSync, relay, gifs, betterTranscription, exchangeRates, servers,
-                      webhooks, agents, places, speedTest]
+                      webhooks, agents, places, speedTest, groupInvitees]
 
     /// Said once, above the list: the promise, then what it means.
     public static let statement = "Only what is listed below, only when it says, only to these places."
@@ -388,6 +395,7 @@ public enum PrivacyMap {
         public var imageFolder = ""
         /// nil when not signed in; "" when the login is not known yet.
         public var githubLogin: String?
+        public var googleGroups = false
         /// The relay's host, when one is set with its token.
         public var relayHost: String?
         /// Settings → GitHub → Server sync is on.
@@ -484,6 +492,8 @@ public enum PrivacyMap {
                 if setup.githubServerSync { rows.append(Row(serverSync, note: setup.relayHost)) }
                 else if let host = setup.relayHost { rows.append(Row(relay, note: host)) }
             }
+        case .googleGroups:
+            if setup.googleGroups { rows.append(Row(groupInvitees)) }
         case .klipy:
             rows.append(Row(gifs, isOn: setup.gifSearch))
         case .huggingFace:
@@ -545,6 +555,7 @@ public enum PrivacyMap {
         case .openAI: setup.openAIKey
         case .typeSafe: setup.typeSafeKey
         case .github: setup.githubLogin != nil
+        case .googleGroups: setup.googleGroups
         case .klipy: setup.gifSearch
         case .exchangeRates: setup.currencyRates
         case .huggingFace, .websites, .yours, .apple: true
@@ -573,6 +584,8 @@ public enum PrivacyMap {
             case let login? where !login.isEmpty: "Signed in as @\(login)"
             default: "Signed in"
             }
+        case .googleGroups:
+            setup.googleGroups ? "Read-only access for group invitees" : "Connect Google Groups in Settings → Calendar"
         case .klipy:
             setup.gifSearch ? "Klipy's GIFs, searched from the GIF mode" : "GIF search off or no Klipy key: nothing goes to Klipy"
         case .huggingFace:
@@ -669,10 +682,14 @@ public enum PrivacyMap {
     /// Calendar: read here; what Ask is told about it goes to the decision
     /// model with the calendars' names.
     static func calendarLine(_ setup: Setup) -> PaneLine {
+        let groups = setup.googleGroups ? " Invitee addresses are sent to Google Workspace to look up groups for recordings." : ""
         guard let decider = decider(setup) else {
-            return PaneLine(text: "Nothing leaves this Mac: your calendars are read here, and Check Camera & Mic shows you only here.", more: "privacy")
+            let text = setup.googleGroups
+                ? "Your calendars are read on this Mac, and Check Camera & Mic shows you only here." + groups
+                : "Nothing leaves this Mac: your calendars are read here, and Check Camera & Mic shows you only here."
+            return PaneLine(text: text, more: "privacy")
         }
-        return PaneLine(text: "Your calendars are read here; when you ask about them, your request and your calendars' names go to \(spoken(decider)) to read it. Check Camera & Mic shows you only here.",
+        return PaneLine(text: "Your calendars are read here; when you ask about them, your request and your calendars' names go to \(spoken(decider)) to read it. Check Camera & Mic shows you only here." + groups,
                         more: "privacy")
     }
 
@@ -848,9 +865,11 @@ public enum PrivacyMap {
     /// transcript goes to Ask's writer only from its window's ⌘K; Better
     /// transcription's download only on its button.
     static func recorderLine(_ setup: Setup) -> PaneLine {
-        let local = "Recording, transcribing and searching happen on this Mac; Better transcription's download only when you click it."
+        let groups = setup.googleGroups ? " Invitee addresses go to Google Workspace for group lookups." : ""
+        let local = "Recording, transcribing and searching happen on this Mac; Better transcription's download only when you click it." + groups
         guard let writer = setup.askWriter.map(Destination.init(writer:)) else {
-            return PaneLine(text: "Nothing else leaves this Mac. " + local, more: "aiAccounts")
+            return setup.googleGroups ? PaneLine(text: local, more: "privacy")
+                : PaneLine(text: "Nothing else leaves this Mac. " + local, more: "aiAccounts")
         }
         return PaneLine(text: "When you pick a summary, chapters, action items or a recap in a recording's ⌘K, its transcript goes to \(spoken(writer)). "
                             + local, more: "privacy")

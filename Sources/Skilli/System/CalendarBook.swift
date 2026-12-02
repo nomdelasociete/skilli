@@ -118,6 +118,11 @@ final class CalendarBook {
         return events.sorted { $0.start != $1.start ? $0.start < $1.start : $0.title < $1.title }
     }
 
+    func occurrence(for link: MeetingRecord.EventLink) -> AgendaEvent? {
+        let events = events(from: link.start.addingTimeInterval(-1), to: link.start.addingTimeInterval(1))
+        return link.occurrence(in: events)
+    }
+
     /// Today's and tomorrow's, from memory once read.
     func soonEvents(now: Date = .now) -> [AgendaEvent] {
         let today = Calendar.current.startOfDay(for: now)
@@ -449,7 +454,8 @@ final class CalendarBook {
         let attendees = (event.attendees ?? []).filter { !$0.isCurrentUser }.map { participant in
             AgendaEvent.Attendee(name: participant.name ?? "",
                                  email: participant.url.absoluteString.lowercased().hasPrefix("mailto:")
-                                     ? String(participant.url.absoluteString.dropFirst(7)) : nil)
+                                     ? String(participant.url.absoluteString.dropFirst(7)) : nil,
+                                 isGroup: participant.participantType == .group)
         }
         let declined = event.attendees?.first(where: \.isCurrentUser)?.participantStatus == .declined
         return AgendaEvent(id: event.calendarItemIdentifier, externalID: event.calendarItemExternalIdentifier, title: event.title ?? "", start: event.startDate, end: event.endDate,

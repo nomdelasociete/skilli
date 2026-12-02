@@ -61,6 +61,10 @@ final class RecordingWindowController: NSObject, NSWindowDelegate {
     /// Transcribe Again (phase 4): the record with the language picked,
     /// and the engine picked.
     var onTranscribeAgain: ((URL, MeetingRecord, TranscriptEngine) -> Void)?
+    /// The linked calendar occurrence as it is now, for Rename suggestions.
+    var calendarOccurrence: (MeetingRecord.EventLink) -> AgendaEvent? = { _ in nil }
+    var groupInvitees: () -> MeetingVoices.GroupInvitees? = { nil }
+    var suggestedGroupInvitees: MeetingVoices.GroupInvitees?
     /// A line deleted: its words, and how to bring it back (false: it
     /// could not be).
     var onDeleteLine: ((String, @escaping @MainActor () -> Bool) -> Void)?
@@ -1003,7 +1007,8 @@ final class RecordingWindowController: NSObject, NSWindowDelegate {
         view.select(line)
         let voice = draft.lines[line].speaker
         let current = MeetingVoices.name(of: voice, in: draft.names)
-        let invitees = (record.importedInviteeNames ?? []) + record.attendees
+        let invitees = MeetingVoices.inviteeNames(for: record, event: record.event.flatMap(calendarOccurrence),
+                                                  expanded: groupInvitees() ?? suggestedGroupInvitees)
         let offered = MeetingVoices.offered(for: voice, lines: draft.lines, names: draft.names, attendees: invitees, ownName: ownName)
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -1038,7 +1043,7 @@ final class RecordingWindowController: NSObject, NSWindowDelegate {
         guard linesShown, window.attachedSheet == nil else { return }
         let alert = NSAlert()
         alert.messageText = "Import Invitees"
-        alert.informativeText = "Paste the names or email addresses from this meeting’s guest list, one per line."
+        alert.informativeText = "Expand the group in your calendar and paste its copied guest list, or enter one name per line."
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Cancel")
         let scroll = NSTextView.scrollableTextView()
