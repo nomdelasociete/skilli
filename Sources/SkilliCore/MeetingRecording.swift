@@ -263,24 +263,13 @@ public struct MeetingRecord: Codable, Equatable, Sendable {
     /// it ends (the call's end is watched from then).
     public struct EventLink: Codable, Equatable, Sendable {
         public var id: String
-        public var externalID: String?
         public var start: Date
         public var end: Date
 
-        public init(id: String, externalID: String? = nil, start: Date, end: Date) {
+        public init(id: String, start: Date, end: Date) {
             self.id = id
-            self.externalID = externalID
             self.start = start
             self.end = end
-        }
-
-        /// A recurring series can share an identifier across occurrences.
-        public func occurrence(in events: [AgendaEvent]) -> AgendaEvent? {
-            let candidates = events.filter { abs($0.start.timeIntervalSince(start)) < 1 }
-            if let exact = candidates.first(where: { $0.id == id }) { return exact }
-            guard let externalID, !externalID.isEmpty else { return nil }
-            let matches = candidates.filter { $0.externalID == externalID }
-            return matches.count == 1 ? matches.first : nil
         }
     }
 

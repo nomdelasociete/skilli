@@ -162,7 +162,6 @@ extension PrivacyMap.Setup {
             }
             setup.githubServerSync = preferences.githubServerSync
         }
-        setup.googleGroups = context.googleGroups?.isConnected == true
         setup.servers = context.toolSettings.servers.map(\.name)
         setup.webhooks = context.toolSettings.customTools.map(\.name)
         setup.rules = !ApprovalRules.active(context.toolSettings.rules).isEmpty
@@ -319,7 +318,6 @@ private struct DestinationRow: View {
         switch section.destination {
         case .claude, .chatGPT, .openAI, .typeSafe: .aiAccounts
         case .github: .github
-        case .googleGroups: .calendar
         case .klipy: .gifs
         case .huggingFace: .recorder
         case .exchangeRates: .catalog
@@ -335,7 +333,6 @@ private struct DestinationRow: View {
         case .openAI: "key.fill"
         case .typeSafe: "arrow.triangle.branch"
         case .github: SettingsPane.github.symbol
-        case .googleGroups: SettingsPane.calendar.symbol
         case .klipy: SettingsPane.gifs.symbol
         case .huggingFace: "arrow.down.circle.fill"
         case .exchangeRates: "dollarsign.arrow.circlepath"
@@ -352,7 +349,6 @@ private struct DestinationRow: View {
         case .openAI: .blue
         case .typeSafe: .orange
         case .github: .gray
-        case .googleGroups: SettingsPane.calendar.tint
         case .klipy: SettingsPane.gifs.tint
         case .huggingFace: SettingsPane.recorder.tint
         case .exchangeRates: .green

@@ -576,20 +576,9 @@ Your meetings recorded on this Mac, both sides, then written out.
   (a click, ↑ ↓), ↩ edits its words in place, ⇥ gives it to the next
   speaker (⇧⇥ the one before), ⌘⌫ deletes it (⌘Z for 10 s), ⌥↩ or a
   click on a speaker's name renames it: the attendees first, and a name
-  another speaker has makes the two one (Me is kept). The Rename menu reads
-  individual invitees from the linked calendar occurrence, including on an
-  older recording. With **Settings → Calendar → Google Groups in Recordings**
-  connected, skil.li looks up direct Google Workspace group members through
-  the read-only Cloud Identity API. It saves the names with new recordings and
-  suggests current members for older recordings without a saved guest list.
-  Official builds can bundle a Google Cloud Desktop app OAuth client through
-  the release environment's `SKILLI_GOOGLE_GROUPS_CLIENT_ID` variable and
-  `SKILLI_GOOGLE_GROUPS_CLIENT_SECRET` secret. Its project must enable the
-  Cloud Identity API and publish consent for the Groups read-only scope.
-  Builds without that client accept a Desktop app client JSON in Settings.
-  **Import Invitees…** saves a copied guest list as rename suggestions for
-  that recording.
-  ⌘Z and ⇧⌘Z undo
+  another speaker has makes the two one (Me is kept). **Import Invitees…**
+  saves a pasted list of names or email addresses as rename suggestions for
+  that recording. ⌘Z and ⇧⌘Z undo
   and redo while the window is open; every change is written at once.
   **Transcribe Again…** in the language and with the engine picked (one
   asked as skil.li quits is made at the next launch). **Rename…** in its
