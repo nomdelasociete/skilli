@@ -223,16 +223,20 @@ public enum MeetingVoices {
             // Separators inside quoted display names and angle addresses are literal.
             let fields = recipients.matches(of: /(?:"(?:[^"\\]|\\.)*"|<[^<>]*>|[^,;"<>])+/)
                 .map { $0.output.trimmingCharacters(in: .whitespaces) }
-            let addressed = fields.compactMap { field -> String? in
-                guard let match = field.wholeMatch(of: /(?:(.*?)\s*<([^\s<>@,;]+@[^\s<>@,;]+)>|([^\s<>@,;]+@[^\s<>@,;]+))/) else { return nil }
-                let display = match.1?.trimmingCharacters(in: .whitespaces) ?? ""
-                guard !display.isEmpty else { return String(match.2 ?? match.3 ?? "") }
-                if display.hasPrefix("\""), display.hasSuffix("\"") {
-                    return String(display.dropFirst().dropLast()).replacingOccurrences(of: #"\""#, with: "\"")
+            let parsed = fields.map { field -> (name: String, hasAddress: Bool) in
+                let address = field.wholeMatch(of: /(?:(.*?)\s*<([^\s<>@,;]+@[^\s<>@,;]+)>|([^\s<>@,;]+@[^\s<>@,;]+))/)
+                var name = field
+                if let address {
+                    let display = address.1?.trimmingCharacters(in: .whitespaces) ?? ""
+                    name = display.isEmpty ? String(address.2 ?? address.3 ?? "") : display
                 }
-                return display
+                if name.hasPrefix("\""), name.hasSuffix("\"") {
+                    name = String(name.dropFirst().dropLast()).replacingOccurrences(of: #"\""#, with: "\"")
+                }
+                return (name, address != nil)
             }
-            let candidates = !addressed.isEmpty && addressed.count == fields.count ? addressed : [line]
+            // An address identifies a recipient list. Keep a plain name containing punctuation whole.
+            let candidates = parsed.contains(where: \.hasAddress) ? parsed.map(\.name) : [line]
             for name in candidates where !name.isEmpty && !names.contains(where: { sameName($0, name) }) {
                 names.append(name)
             }

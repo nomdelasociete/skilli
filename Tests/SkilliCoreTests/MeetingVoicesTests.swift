@@ -176,6 +176,9 @@ final class MeetingVoicesTests: XCTestCase {
         XCTAssertEqual(MeetingVoices.inviteeNames(from: "mailto:margot@example.com,camille@example.com"),
                        ["margot@example.com", "camille@example.com"])
         XCTAssertEqual(MeetingVoices.inviteeNames(from: "Martin, Margot"), ["Martin, Margot"])
+        XCTAssertEqual(MeetingVoices.inviteeNames(from: "Ana, camille@example.com"), ["Ana", "camille@example.com"])
+        XCTAssertEqual(MeetingVoices.inviteeNames(from: #"margot@example.com; "Martin, Camille"; Ana"#),
+                       ["margot@example.com", "Martin, Camille", "Ana"])
         XCTAssertEqual(MeetingVoices.inviteeNames(from: #""Say \"hi\"" <camille@example.com>"#),
                        [#"Say "hi""#])
     }
