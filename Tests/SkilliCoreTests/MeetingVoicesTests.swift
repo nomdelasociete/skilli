@@ -231,6 +231,15 @@ final class MeetingVoicesTests: XCTestCase {
         XCTAssertEqual(MeetingVoices.inviteeNames(for: meeting, event: nil), ["Ana", "Team Nimbus", "Camille"])
     }
 
+    func testSavedGroupRosterWithoutMemberAddressesStillOffersNamesOnce() throws {
+        let start = Date(timeIntervalSince1970: 100_000)
+        var record = MeetingRecord(title: "Weekly", started: start, language: "en-US", recorder: nil)
+        record.attendees = ["Team Nimbus", "Camille"]
+        let previousRoster = Data(#"{"groups":["Team Nimbus","team@example.com"],"members":["CAMÍLLE","Margot Martin"]}"#.utf8)
+        let roster = try JSONDecoder().decode(MeetingVoices.GroupInvitees.self, from: previousRoster)
+        XCTAssertEqual(MeetingVoices.inviteeNames(for: record, event: nil, expanded: roster), ["Camille", "Margot Martin"])
+    }
+
     func testOfferedNamesPutTheUsersFirstForMeThenTheAttendeesNotGivenThenTheGiven() {
         let lines = [line(.me, "a", at: 0), line(.them, "b", at: 1), line(.them(2), "c", at: 2)]
         let names = ["me": "Me", "them": "Paul Arnaud", "them2": "Them 2"]
