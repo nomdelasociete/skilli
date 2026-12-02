@@ -348,7 +348,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         center.calendarOccurrence = { [weak self] link in self?.calendarBook.occurrence(for: link) }
         center.expandGroupInvitees = { [weak self] attendees in
             guard let self, calendarBook.readsTheMac else { return nil }
-            let memberships = await googleGroupBook.members(for: attendees.compactMap(\.email))
+            let (memberships, complete) = await googleGroupBook.members(for: attendees)
             guard !memberships.isEmpty else { return nil }
             var names: [String: String] = [:]
             for contact in await contactBook.records() {
@@ -357,7 +357,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     if names[address] == nil { names[address] = contact.name }
                 }
             }
-            return MeetingVoices.GroupInvitees(attendees: attendees, memberships: memberships, contactNames: names)
+            let invitees = MeetingVoices.GroupInvitees(attendees: attendees, memberships: memberships, contactNames: names)
+            return (invitees, complete)
         }
         followUps.eventAddresses = { [weak self] link in
             guard let self, self.calendarBook.isAllowed else { return [] }

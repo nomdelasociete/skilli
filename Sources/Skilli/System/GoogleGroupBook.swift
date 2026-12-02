@@ -123,25 +123,41 @@ final class GoogleGroupBook {
         throw Failure("Google sign-in timed out.")
     }
 
-    func members(for addresses: [String]) async -> [String: [String]] {
-        guard let domain = login?.domain else { return [:] }
-        let candidates = Set(addresses.map { $0.lowercased() }.filter { $0.hasSuffix("@\(domain)") || $0.hasSuffix("@googlegroups.com") })
+    func members(for attendees: [AgendaEvent.Attendee]) async -> (groups: [String: [String]], complete: Bool) {
+        guard let domain = login?.domain else { return ([:], false) }
+        let candidates = Set(attendees.compactMap { $0.email?.lowercased() }
+            .filter { $0.hasSuffix("@\(domain)") || $0.hasSuffix("@googlegroups.com") })
+        let knownGroups = Set(attendees.filter(\.isGroup).compactMap { $0.email?.lowercased() })
         let generation = self.generation
-        guard !candidates.isEmpty, let token = await token(), generation == self.generation else { return [:] }
+        guard !candidates.isEmpty, let token = await token(), generation == self.generation else { return ([:], false) }
+        let lookup: @Sendable (String) async -> (String, [String]?) = { [weak self] address in
+            guard let self else { return (address, nil) }
+            let members = try? await self.members(of: address, token: token, generation: generation, knownGroup: knownGroups.contains(address))
+            return (address, members)
+        }
         return await withTaskGroup(of: (String, [String]?).self) { tasks in
             var remaining = candidates.makeIterator()
             for address in candidates.prefix(4) {
                 _ = remaining.next()
-                tasks.addTask { (address, try? await GoogleGroupBook.members(of: address, token: token)) }
+                tasks.addTask { await lookup(address) }
             }
             var memberships: [String: [String]] = [:]
+            var complete = true
             for await (address, members) in tasks {
-                if let members, !members.isEmpty { memberships[address] = members }
+                guard generation == self.generation, !Task.isCancelled else {
+                    tasks.cancelAll()
+                    return ([:], false)
+                }
+                if let members {
+                    if !members.isEmpty { memberships[address] = members }
+                } else {
+                    complete = false
+                }
                 if let next = remaining.next() {
-                    tasks.addTask { (next, try? await GoogleGroupBook.members(of: next, token: token)) }
+                    tasks.addTask { await lookup(next) }
                 }
             }
-            return generation == self.generation ? memberships : [:]
+            return (memberships, complete)
         }
     }
 
@@ -189,9 +205,11 @@ final class GoogleGroupBook {
         let nextPageToken: String?
     }
 
-    private nonisolated static func members(of address: String, token: String) async throws -> [String] {
-        let group: Group = try await get("/v1/groups:lookup", query: [.init(name: "groupKey.id", value: address)], token: token)
-        guard group.name.wholeMatch(of: /groups\/[A-Za-z0-9_-]+/) != nil else { return [] }
+    private func members(of address: String, token: String, generation: Int, knownGroup: Bool) async throws -> [String] {
+        let group: Group? = try await get("/v1/groups:lookup", query: [.init(name: "groupKey.id", value: address)],
+                                          token: token, generation: generation, allowNotFound: !knownGroup)
+        guard let group else { return [] }
+        guard group.name.wholeMatch(of: /groups\/[A-Za-z0-9_-]+/) != nil else { throw Failure("Invalid Google group ID.") }
         var members: [String] = []
         var cursor: String?
         var visited = Set<String>()
@@ -201,14 +219,18 @@ final class GoogleGroupBook {
                 guard visited.insert(cursor).inserted else { throw Failure("Google repeated a membership page.") }
                 query.append(.init(name: "pageToken", value: cursor))
             }
-            let page: Page = try await get("/v1/\(group.name)/memberships", query: query, token: token)
+            let fetched: Page? = try await get("/v1/\(group.name)/memberships", query: query, token: token, generation: generation)
+            guard let page = fetched else { throw Failure("The Google group is unavailable.") }
             members += (page.memberships ?? []).filter { $0.type == "USER" }.compactMap { $0.preferredMemberKey?.id }
             cursor = page.nextPageToken
         } while cursor?.isEmpty == false
         return members
     }
 
-    private nonisolated static func get<Response: Decodable>(_ path: String, query: [URLQueryItem], token: String) async throws -> Response {
+    private func get<Response: Decodable>(_ path: String, query: [URLQueryItem], token: String, generation: Int,
+                                           allowNotFound: Bool = false) async throws -> Response? {
+        try Task.checkCancellation()
+        guard generation == self.generation else { throw CancellationError() }
         var components = URLComponents()
         components.scheme = "https"
         components.host = "cloudidentity.googleapis.com"
@@ -218,7 +240,9 @@ final class GoogleGroupBook {
         var request = URLRequest(url: url, timeoutInterval: 8)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure("The Google group is unavailable.") }
+        let status = (response as? HTTPURLResponse)?.statusCode
+        if status == 404, allowNotFound { return nil }
+        guard status == 200 else { throw Failure("The Google group is unavailable.") }
         return try JSONDecoder().decode(Response.self, from: data)
     }
 }

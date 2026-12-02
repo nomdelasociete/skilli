@@ -30,7 +30,8 @@ final class RecorderCenter {
     /// Joins a meeting's call (the calendar's Join).
     var join: (AgendaEvent) -> Void = { _ in }
     var calendarOccurrence: (MeetingRecord.EventLink) -> AgendaEvent? = { _ in nil }
-    var expandGroupInvitees: ([AgendaEvent.Attendee]) async -> MeetingVoices.GroupInvitees? = { _ in nil }
+    var expandGroupInvitees: ([AgendaEvent.Attendee]) async -> (invitees: MeetingVoices.GroupInvitees, complete: Bool)? = { _ in nil }
+    private var pendingGroupSnapshots: [UUID: URL] = [:]
     /// The recordings moving to another folder now (Settings → Recorder),
     /// how far: no recording starts meanwhile (its folder would be left
     /// behind).
@@ -667,10 +668,19 @@ final class RecorderCenter {
     /// A recording started from `reading`: its call watched for its end.
     private func began(_ reading: MeetingMoment.Reading) {
         self.reading = reading
-        if let folder = recorder.folder, let event = reading.event, !event.attendees.isEmpty {
+        if let folder = recorder.folder, let started = recordings.read(folder)?.started, let event = reading.event, !event.attendees.isEmpty {
+            let lookup = UUID()
+            pendingGroupSnapshots[lookup] = folder
             Task { [weak self] in
-                guard let self, let invitees = await self.expandGroupInvitees(event.attendees) else { return }
-                try? self.recordings.writeGroupInvitees(invitees, to: folder)
+                guard let self else { return }
+                let result = await self.expandGroupInvitees(event.attendees)
+                guard let destination = self.pendingGroupSnapshots.removeValue(forKey: lookup),
+                      let result, self.recordings.read(destination)?.started == started else { return }
+                if result.complete {
+                    try? self.recordings.writeGroupInvitees(result.invitees, to: destination)
+                } else {
+                    self.windows[Self.key(destination)]?.suggestedGroupInvitees = result.invitees
+                }
             }
         }
         watch = CallEndWatch(appGrace: watchTimings.appGrace, quietFor: watchTimings.quietFor)
@@ -952,10 +962,11 @@ final class RecorderCenter {
         }
         window.present()
         if record.importedInviteeNames?.isEmpty != false, recordings.groupInvitees(in: folder) == nil,
+           !pendingGroupSnapshots.values.contains(where: { Self.key($0) == Self.key(folder) }),
            let event = record.event.flatMap(calendarOccurrence), !event.attendees.isEmpty {
             Task { [weak self, weak window] in
-                guard let self, let invitees = await self.expandGroupInvitees(event.attendees) else { return }
-                window?.suggestedGroupInvitees = invitees
+                guard let self, let result = await self.expandGroupInvitees(event.attendees) else { return }
+                window?.suggestedGroupInvitees = result.invitees
             }
         }
         if let at { window.play(from: at) }
@@ -1060,6 +1071,10 @@ final class RecorderCenter {
                 try? FileManager.default.moveItem(at: moved, to: folder)
                 throw RecordingFollowUps.Failure(message: "“\(before)” was not renamed: \(error.localizedDescription)")
             }
+        }
+        let oldKey = Self.key(folder)
+        for (lookup, destination) in pendingGroupSnapshots where Self.key(destination) == oldKey {
+            pendingGroupSnapshots[lookup] = moved
         }
         followUps.recordingMoved(from: folder, to: moved)
         Log.trace("Recorder: renamed “\(title)” (\(moved.lastPathComponent))")

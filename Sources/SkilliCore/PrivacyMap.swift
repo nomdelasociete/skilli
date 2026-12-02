@@ -322,7 +322,7 @@ public enum PrivacyMap {
     /// Every flow, once.
     public static let all: [Flow] = [ask, commands, followUps, mail, fieldWords, plannedSteps, meetings, agent, scheduled, continueIn, rightsHelp]
         + deciding + [fallback, imagesCopied, imagesFolder, linkPreviews, github, githubActions, githubWorkflows, serverSync, relay, gifs, betterTranscription, exchangeRates, servers,
-                      webhooks, agents, places, speedTest]
+                      webhooks, agents, places, speedTest, groupInvitees]
 
     /// Said once, above the list: the promise, then what it means.
     public static let statement = "Only what is listed below, only when it says, only to these places."

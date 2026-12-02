@@ -228,7 +228,7 @@ public enum MeetingVoices {
                 let display = match.1?.trimmingCharacters(in: .whitespaces) ?? ""
                 guard !display.isEmpty else { return String(match.2 ?? match.3 ?? "") }
                 if display.hasPrefix("\""), display.hasSuffix("\"") {
-                    return String(display.dropFirst().dropLast()).replacingOccurrences(of: #"\\""#, with: "\"")
+                    return String(display.dropFirst().dropLast()).replacingOccurrences(of: #"\""#, with: "\"")
                 }
                 return display
             }
@@ -243,33 +243,43 @@ public enum MeetingVoices {
     public struct GroupInvitees: Codable, Equatable, Sendable {
         public let groups: [String]
         public let members: [String]
+        fileprivate let memberAddresses: [String]?
 
         public init(attendees: [AgendaEvent.Attendee], memberships: [String: [String]], contactNames: [String: String]) {
             var groups: [String] = []
             var members: [String] = []
-            var seen = Set(attendees.compactMap { attendee -> String? in
-                guard let address = attendee.email?.lowercased(), memberships[address]?.isEmpty != false else { return nil }
-                return address
-            })
+            var memberAddresses: [String] = []
+            var seen = Set<String>()
+            var directNames: [String: String] = [:]
+            for attendee in attendees {
+                guard let address = attendee.email?.lowercased(), !attendee.name.isEmpty, memberships[address] == nil else { continue }
+                if directNames[address] == nil { directNames[address] = attendee.name }
+            }
             for attendee in attendees {
                 guard let address = attendee.email?.lowercased(), let group = memberships[address], !group.isEmpty else { continue }
                 groups += [attendee.name, address]
-                for member in group where seen.insert(member.lowercased()).inserted {
-                    members.append(contactNames[member.lowercased()] ?? member)
+                for member in group {
+                    let email = member.lowercased()
+                    guard seen.insert(email).inserted else { continue }
+                    memberAddresses.append(email)
+                    members.append(directNames[email] ?? contactNames[email] ?? member)
                 }
             }
             self.groups = groups
             self.members = members
+            self.memberAddresses = memberAddresses
         }
     }
 
     /// Combine the imported names with the event's individuals, or the recording's snapshot
     /// when the calendar is unavailable. A group has no voice of its own.
     public static func inviteeNames(for record: MeetingRecord, event: AgendaEvent?, expanded: GroupInvitees? = nil) -> [String] {
+        var directEmails = Set<String>()
         let current = event?.attendees.compactMap { attendee -> String? in
             guard !attendee.isGroup, !(expanded?.groups.contains(where: { group in
                 sameName(attendee.name, group) || attendee.email.map { sameName($0, group) } == true
             }) ?? false) else { return nil }
+            if let email = attendee.email { directEmails.insert(email.lowercased()) }
             return attendee.name.isEmpty ? attendee.email : attendee.name
         } ?? []
         let groups = event?.attendees.filter(\.isGroup) ?? []
@@ -279,7 +289,18 @@ public enum MeetingVoices {
         let individuals = calendarNames.filter { name in
             !(expanded?.groups.contains { sameName(name, $0) } ?? false)
         }
-        return (record.importedInviteeNames ?? []) + individuals + (expanded?.members ?? [])
+        var names: [String] = []
+        let members = expanded?.members.enumerated().compactMap { index, name -> String? in
+            if let addresses = expanded?.memberAddresses, addresses.indices.contains(index), directEmails.contains(addresses[index]) {
+                return nil
+            }
+            return name
+        } ?? []
+        for name in (record.importedInviteeNames ?? []) + individuals + members
+            where !names.contains(where: { sameName($0, name) }) {
+            names.append(name)
+        }
+        return names
     }
 
     /// The names a speaker is offered, in their order (docs/meeting-recorder-views.md,

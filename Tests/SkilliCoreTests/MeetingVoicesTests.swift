@@ -176,6 +176,8 @@ final class MeetingVoicesTests: XCTestCase {
         XCTAssertEqual(MeetingVoices.inviteeNames(from: "mailto:margot@example.com,camille@example.com"),
                        ["margot@example.com", "camille@example.com"])
         XCTAssertEqual(MeetingVoices.inviteeNames(from: "Martin, Margot"), ["Martin, Margot"])
+        XCTAssertEqual(MeetingVoices.inviteeNames(from: #""Say \"hi\"" <camille@example.com>"#),
+                       [#"Say "hi""#])
     }
 
     func testOlderRecordingGetsTheIndividualsFromItsExactOccurrence() throws {
@@ -218,6 +220,14 @@ final class MeetingVoicesTests: XCTestCase {
         let names = ["Ana", "Camille", "Margot Martin", "paul@example.com"]
         XCTAssertEqual(MeetingVoices.inviteeNames(for: meeting, event: event, expanded: expanded), names)
         XCTAssertEqual(MeetingVoices.inviteeNames(for: meeting, event: nil, expanded: saved), names)
+        XCTAssertTrue(saved.members.contains("Camille"))
+        var editedEvent = event
+        editedEvent.attendees = [group, .init(name: "Solène", email: "solene@example.com")]
+        XCTAssertEqual(MeetingVoices.inviteeNames(for: meeting, event: editedEvent, expanded: saved),
+                       ["Ana", "Solène", "Margot Martin", "Camille", "paul@example.com"])
+        editedEvent.attendees = [group, .init(name: "Camille Martin", email: "camille@example.com")]
+        XCTAssertEqual(MeetingVoices.inviteeNames(for: meeting, event: editedEvent, expanded: saved),
+                       ["Ana", "Camille Martin", "Margot Martin", "paul@example.com"])
         XCTAssertEqual(MeetingVoices.inviteeNames(for: meeting, event: nil), ["Ana", "Team Nimbus", "Camille"])
     }
 
