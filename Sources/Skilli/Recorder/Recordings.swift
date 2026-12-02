@@ -30,17 +30,6 @@ final class Recordings: Sendable {
     }
 
     static let record = "meeting.json"
-    static let groupInvitees = "group-invitees.json"
-
-    func groupInvitees(in folder: URL) -> MeetingVoices.GroupInvitees? {
-        guard let data = try? Data(contentsOf: folder.appendingPathComponent(Self.groupInvitees)) else { return nil }
-        return try? JSONDecoder().decode(MeetingVoices.GroupInvitees.self, from: data)
-    }
-
-    func writeGroupInvitees(_ invitees: MeetingVoices.GroupInvitees, to folder: URL) throws {
-        try JSONEncoder().encode(invitees).write(to: folder.appendingPathComponent(Self.groupInvitees), options: .atomic)
-    }
-
     /// The summary, when the user asked for one (phase 5).
     static let summary = "summary.md"
 

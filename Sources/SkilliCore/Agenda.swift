@@ -7,12 +7,10 @@ public struct AgendaEvent: Equatable, Sendable, Identifiable {
     public struct Attendee: Equatable, Sendable {
         public let name: String
         public let email: String?
-        public let isGroup: Bool
 
-        public init(name: String, email: String?, isGroup: Bool = false) {
+        public init(name: String, email: String?) {
             self.name = name
             self.email = email
-            self.isGroup = isGroup
         }
     }
 

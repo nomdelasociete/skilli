@@ -23,17 +23,7 @@ final class PrivacyMapTests: XCTestCase {
         setup.servers = ["linear"]
         setup.webhooks = ["n8n"]
         setup.scheduledAsks = ["Every Monday at 9:00"]
-        setup.googleGroups = true
         return setup
-    }
-
-    func testGroupInviteeLookupIsDisclosedOnlyWhenConnected() {
-        var setup = PrivacyMap.Setup()
-        XCTAssertTrue(ids(.googleGroups, setup).isEmpty)
-        setup.googleGroups = true
-        XCTAssertEqual(ids(.googleGroups, setup), ["groupInvitees"])
-        XCTAssertTrue(PrivacyMap.line(for: "calendar", setup)?.text.contains("Google Workspace") == true)
-        XCTAssertTrue(PrivacyMap.line(for: "recorder", setup)?.text.contains("Google Workspace") == true)
     }
 
     private func section(_ destination: PrivacyMap.Destination, _ setup: PrivacyMap.Setup) -> PrivacyMap.Section {
@@ -54,7 +44,7 @@ final class PrivacyMapTests: XCTestCase {
         XCTAssertEqual(Set(PrivacyMap.all.map(\.title)).count, PrivacyMap.all.count, "titles are unique")
         // The panes rows may point to (`SettingsPane` raw values).
         let panes: Set<String> = ["ask", "commands", "tools", "aiAccounts", "clipboard", "snippets", "emoji", "gifs", "launcher", "github", "reminders", "windows", "autoQuit",
-                                   "recorder", "catalog", "calendar"]
+                                   "recorder", "catalog"]
         for flow in PrivacyMap.all {
             XCTAssertFalse(flow.sends.isEmpty, flow.title)
             XCTAssertFalse(flow.when.isEmpty, flow.title)
@@ -534,8 +524,7 @@ final class PrivacyMapTests: XCTestCase {
         // request and the calendars' or lists' names go there.
         XCTAssertEqual(PrivacyMap.line(for: "calendar", everything)?.text,
                        "Your calendars are read here; when you ask about them, your request and your calendars' names go to TypeSafe Jev to read it. "
-                           + "Check Camera & Mic shows you only here. "
-                           + "Invitee addresses are sent to Google Workspace to look up groups for recordings.")
+                           + "Check Camera & Mic shows you only here.")
         XCTAssertTrue(PrivacyMap.line(for: "calendar", PrivacyMap.Setup())?.text.hasPrefix("Nothing leaves this Mac") == true, "no decision key")
         XCTAssertEqual(PrivacyMap.line(for: "reminders", everything)?.text,
                        "To Apple: the address you type, to find it on Apple Maps; for a reminder at home or at work with no place saved, "

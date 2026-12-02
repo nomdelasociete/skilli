@@ -1,13 +1,12 @@
 import AppKit
 import SkilliCore
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Settings → Calendar, by the Settings rules: how it is reached (the
 /// agenda's prefix, adding an event), the three settings that matter (the
 /// next meeting in the menu bar, the alerts, what happens as a meeting
-/// starts) with their previews, the rest under Advanced, and what leaves
-/// the Mac; then every calendar, by account (long lists go last).
+/// starts) with their previews, the rest under Advanced, what leaves the
+/// Mac (nothing); then every calendar, by account (long lists go last).
 struct AgendaPane: View {
     @Bindable var preferences: Preferences
     let context: SettingsContext
@@ -145,8 +144,6 @@ struct AgendaPane: View {
                 .settingAnchor("agendaMeetBrowser")
             }
 
-            if let googleGroups = context.googleGroups { GoogleGroupsSection(groups: googleGroups) }
-
             // The long lists last: every calendar, by account.
             ForEach(accounts) { account in
                 Section {
@@ -211,64 +208,5 @@ struct AgendaPane: View {
             list.append((id, FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")))
         }
         return list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-    }
-}
-
-@MainActor
-private struct GoogleGroupsSection: View {
-    let groups: GoogleGroupBook
-    @State private var domain = ""
-    @State private var choosing = false
-    @State private var error: String?
-
-    var body: some View {
-        Section {
-            if let connected = groups.domain {
-                LabeledContent("Connected Workspace", value: connected)
-                Button("Disconnect", role: .destructive) { groups.disconnect() }
-            } else {
-                TextField("Google Workspace domain", text: $domain, prompt: Text("example.com"))
-                Button(groups.signingIn ? "Waiting for Google…" : groups.hasBundledClient ? "Connect Google Workspace…" : "Connect with OAuth Client…") {
-                    if groups.hasBundledClient {
-                        Task { await connect() }
-                    } else {
-                        choosing = true
-                    }
-                }
-                .disabled(groups.signingIn || domain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                if !groups.hasBundledClient {
-                    Link("Set up a desktop OAuth client", destination: URL(string: "https://developers.google.com/identity/protocols/oauth2/native-app")!)
-                }
-            }
-            if let error { Text(error).foregroundStyle(.secondary) }
-        } header: {
-            Text("Google Groups in Recordings")
-        } footer: {
-            Text("Look up addresses in your Workspace domain and Google Groups using read-only access. skil.li saves group members with each linked recording and uses them as speaker suggestions.")
-        }
-        .onAppear { groups.readConnection() }
-        .fileImporter(isPresented: $choosing, allowedContentTypes: [.json]) { result in
-            Task { @MainActor in
-                do {
-                    error = nil
-                    let file = try result.get()
-                    let accessed = file.startAccessingSecurityScopedResource()
-                    let data = Result { try Data(contentsOf: file) }
-                    if accessed { file.stopAccessingSecurityScopedResource() }
-                    await connect(clientFile: try data.get())
-                } catch {
-                    self.error = error.localizedDescription
-                }
-            }
-        }
-    }
-
-    private func connect(clientFile: Data? = nil) async {
-        error = nil
-        do {
-            try await groups.connect(clientFile: clientFile, domain: domain)
-        } catch {
-            self.error = error.localizedDescription
-        }
     }
 }
