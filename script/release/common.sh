@@ -6,8 +6,8 @@ DIST="$ROOT_DIR/dist/release"
 APP="$DIST/export.noindex/Skilli.app"
 TEAM_ID="JSFMAD28GS"
 SIGN_IDENTITY="Developer ID Application: NOM DE LA SOCIETE ($TEAM_ID)"
-# Every credential comes from the environment first (GitHub Actions'
-# `release` environment, .github/workflows/release.yml), else from this Mac's
+# Every credential comes from the environment first (Woodpecker secrets in
+# .woodpecker/release.yml, or a local shell), else from this Mac's
 # login keychain as before.
 # Notarization: an App Store Connect API key (SKILLI_NOTARY_KEY_FILE, its
 # _ID and the team's SKILLI_NOTARY_ISSUER), else the team's notarytool

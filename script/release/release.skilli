@@ -7,12 +7,14 @@
 # @skilli.description Starts skil.li's release on GitHub and follows it in the menu bar
 # @skilli.argument1 { "type": "dropdown", "placeholder": "Release", "data": [{ "title": "Patch (fixes)", "value": "patch" }, { "title": "Minor (new features)", "value": "minor" }, { "title": "Critical patch (shown at once, cannot be skipped)", "value": "critical" }] }
 #
-# skil.li's release in one step (docs/github-workflow-runs.md): the
-# workflow .github/workflows/release.yml on main, its version the last
-# release's raised by one patch or one minor. skil.li asks in its card
-# before it starts (what it publishes reaches every user), approves the
-# `release` environment with that answer, shows each step in the menu bar
-# and says at the end where the release is, or which step failed.
+# skil.li's release used to be one step (docs/github-workflow-runs.md):
+# GitHub Actions .github/workflows/release.yml on main, its version the last
+# release's raised by one patch or one minor. CI now runs from
+# .woodpecker/release.yml (manual event on ci.nomdelasociete.dev). This
+# skillie still starts the GitHub workflow and approves the GitHub `release`
+# environment, so it does not start the Woodpecker release. skil.li asks in
+# its card before it starts, shows each step in the menu bar and says at the
+# end where the release is, or which step failed.
 #
 # Add it once: double-click this file (skil.li → Settings → Skillies, Add).
 # Needs skil.li signed in with GitHub (Settings → GitHub), as someone who
