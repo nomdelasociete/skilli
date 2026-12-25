@@ -150,13 +150,16 @@ final class HyperKeyRemapper {
 
     private func refresh() {
         guard !stopped else { return }
-        let property = run(["property", "--get", "UserKeyMapping"]) ?? ""
+        // A failed read is not an empty mapping. Treating it as one would
+        // install Caps Lock → F18 over a mapping hidutil did not show.
+        guard let property = run(["property", "--get", "UserKeyMapping"]) else { return }
         let listed = run(["list", "--matching", "keyboard", "--ndjson"]) ?? ""
-        let repair = HyperKeyPlanner.repair(
-            keyboards: HyperKeyPlanner.parseKeyboardServices(listed),
-            services: HyperKeyPlanner.parseHIDUtilServices(property)
-        )
-        apply(repair)
+        let keyboards = HyperKeyPlanner.parseKeyboardServices(listed)
+        let services = HyperKeyPlanner.parseHIDUtilServices(property)
+        // A keyboard that appeared between the two reads has no service line.
+        // Missing is not empty: the next wake or service event reads again.
+        guard HyperKeyPlanner.mappingsWereRead(for: keyboards, in: services) else { return }
+        apply(HyperKeyPlanner.repair(keyboards: keyboards, services: services))
     }
 
     private func apply(_ repair: HyperKeyRepair) {

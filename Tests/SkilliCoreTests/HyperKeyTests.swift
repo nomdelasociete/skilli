@@ -223,6 +223,17 @@ final class HyperKeyPlannerTests: XCTestCase {
             plan: .adopt(trigger: HIDKeyMapping.f18), unmapped: [], writeEverywhere: false))
     }
 
+    func testAKeyboardMissingFromThePropertyDumpWasNotRead() {
+        let keyboard = builtIn(0x1000_abd4)
+        XCTAssertFalse(HyperKeyPlanner.mappingsWereRead(for: [keyboard], in: [
+            HIDUserKeyMappingService(registryID: 0x1000_0001, mappings: [f18Mapping])
+        ]))
+        XCTAssertTrue(HyperKeyPlanner.mappingsWereRead(for: [keyboard], in: [
+            HIDUserKeyMappingService(registryID: keyboard.registryID, mappings: [])
+        ]))
+        XCTAssertTrue(HyperKeyPlanner.mappingsWereRead(for: [], in: []))
+    }
+
     func testNoListedKeyboardAndNoMappingInstallsEverywhere() {
         let repair = HyperKeyPlanner.repair(keyboards: [], services: [])
         XCTAssertEqual(repair, HyperKeyRepair(

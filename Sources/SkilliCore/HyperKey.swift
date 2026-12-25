@@ -224,6 +224,15 @@ public enum HyperKeyPlanner {
         return keyboards
     }
 
+    /// Every listed keyboard has a service line in the property dump, empty
+    /// array included. A keyboard with no line was not observed.
+    public static func mappingsWereRead(
+        for keyboards: [HIDKeyboard], in services: [HIDUserKeyMappingService]
+    ) -> Bool {
+        let known = Set(services.map(\.registryID))
+        return keyboards.allSatisfy { known.contains($0.registryID) }
+    }
+
     /// Decides from the keyboards that send keys. `plan(existing:)` mixes
     /// every service together, so a dead service still showing Caps Lock →
     /// F18 hides a live driver whose array is empty.

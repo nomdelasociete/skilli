@@ -125,9 +125,11 @@ final class SecureInputHotKeys {
             }
         }
         // A held launcher key still owns its repeats and release after
-        // Hyper is let go. Do not return half a key press to the field.
-        for (key, value) in registrations where value.role == .launcher && pressed.contains(value.id) {
-            wanted[key] = .launcher
+        // Hyper is let go. A trigger whose mapping just changed does too,
+        // until its key-up. Do not return half a key press to the field.
+        for (key, value) in registrations where pressed.contains(value.id)
+            && (value.role == .launcher || value.role == .trigger) {
+            wanted[key] = value.role
         }
         for (key, value) in registrations where wanted[key] == nil {
             UnregisterEventHotKey(value.reference)
