@@ -12,7 +12,7 @@ final class KeyRouter {
 
     private var engine: BindingEngine<SkilliAction>
     private var hyper = HyperKeyMachine()
-    private let triggerKeyCodes: Set<CGKeyCode>
+    private var triggerKeyCodes: Set<CGKeyCode>
     private let layout: KeyboardLayout
     private let overlay: LeaderOverlay
     private let onAction: ActionHandler
@@ -63,6 +63,12 @@ final class KeyRouter {
         self.onAction = onAction
     }
 
+    /// The Hyper trigger changed after a keyboard driver came up unmapped.
+    func useTriggers(_ keyCodes: Set<CGKeyCode>) {
+        triggerKeyCodes = keyCodes
+        secureHotKeys.useTriggers(keyCodes)
+    }
+
     func start() -> Bool {
         guard tap.start() else { return false }
         secureHotKeys.replaceChords(engine.singleChords(for: .toggleLauncher))
@@ -101,6 +107,10 @@ final class KeyRouter {
     /// runs first (Raycast), the trigger never reaches us and Hyper arrives
     /// as ⌘⌃⌥⇧ flags instead; tap-for-Escape is then that tool's job.
     private var seenTriggers: Set<CGKeyCode> = []
+    /// The trigger physically down. Kept when a refresh drops that key from
+    /// `triggerKeyCodes`, so its repeats and key-up are still swallowed and
+    /// Hyper is released without sending Escape.
+    private var heldTrigger: CGKeyCode?
 
     func receivesTrigger(_ keyCode: CGKeyCode) -> Bool {
         seenTriggers.contains(keyCode)
@@ -178,10 +188,14 @@ final class KeyRouter {
     private func keyDown(_ keyCode: CGKeyCode, _ event: CGEvent, _ now: ContinuousClock.Instant) -> EventTap.Verdict {
         let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
 
+        if let held = heldTrigger, keyCode == held, !triggerKeyCodes.contains(keyCode) {
+            return .swallow
+        }
         if triggerKeyCodes.contains(keyCode) {
             if !IsSecureEventInputEnabled(), secureHotKeys.triggerReturnedToTap() { hyper.release() }
             seenTriggers.insert(keyCode)
             if !isRepeat {
+                heldTrigger = keyCode
                 hyper.triggerDown(at: now)
                 watchSecureInput()
                 onHyperChange?(true, false)
@@ -272,7 +286,17 @@ final class KeyRouter {
     }
 
     private func keyUp(_ keyCode: CGKeyCode, _ event: CGEvent, _ now: ContinuousClock.Instant) -> EventTap.Verdict {
+        if let held = heldTrigger, keyCode == held, !triggerKeyCodes.contains(keyCode) {
+            heldTrigger = nil
+            if hyper.isHeld {
+                hyper.release()
+                stopWatchingSecureInput()
+                onHyperChange?(false, false)
+            }
+            return .swallow
+        }
         if triggerKeyCodes.contains(keyCode) {
+            if heldTrigger == keyCode { heldTrigger = nil }
             if !IsSecureEventInputEnabled(), secureHotKeys.triggerReturnedToTap() { hyper.release() }
             stopWatchingSecureInput()
             let tapped = hyper.triggerUp(at: now)

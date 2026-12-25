@@ -344,7 +344,7 @@ SkilliCore (framework + SwiftPM library, no AppKit)
   ├── Chord / Key / Modifiers     # parsing "hyper+k u", Mac-style rendering
   ├── BindingEngine               # trie of chords, sequences, timeout
   ├── HyperKeyMachine             # hold = Hyper, tap = Escape
-  ├── HyperKeyPlanner             # hidutil output → adopt / install / leave
+  ├── HyperKeyPlanner             # hidutil → adopt / install / leave; own F18 onto an empty keyboard driver
   ├── FuzzyMatcher                # DP alignment, word-start + consecutive bonus
   ├── QueryLearning               # picks per typed text (+ prefixes), half-life
   └── TextTransform               # local transforms (AI presets later)
@@ -1580,8 +1580,14 @@ the launcher and the self-test call:
   `selftest` covers ours with a test-only F19 trigger.
 - Never clobber the user's key mappings. `HyperKeyPlanner`: adopt an existing
   Caps Lock → F13–F24 mapping (Raycast uses F20); install Caps Lock → F18 only
-  when no mapping exists at all; otherwise leave Caps Lock alone. Remove only
-  a mapping skil.li installed, and do it on quit.
+  when no mapping exists at all; otherwise leave Caps Lock alone. The mapping
+  lives on the keyboard event driver (`AppleHIDKeyboardEventDriverV2`, or
+  `AppleUserHIDEventService`). A driver that appears later, or whose
+  `UserKeyMapping` is empty, sends real Caps Lock: older services that still
+  show Caps Lock → F18 do not count. skil.li rewrites only a mapping it owns
+  (its own F18) onto those empty drivers, at launch, on wake, and when a
+  keyboard service appears. Remove only a mapping skil.li installed, and do
+  it on quit.
 - The keys of any Mac text field work in every text input of skil.li
   (2026-10-20: ⌘← and ⌥← did nothing): ← → with ⌥ or ⌘, ⇧ to select,
   ⌘↑ ⌘↓, ⌃A ⌃E, ⌥⌫ ⌘⌫. What a key does is macOS's own key bindings'

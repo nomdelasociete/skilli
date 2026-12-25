@@ -1,13 +1,21 @@
+import AppKit
 import Carbon.HIToolbox
 import Foundation
+import IOKit
 import SkilliCore
 
 /// Owns the Caps Lock → F-key mapping that powers Hyper.
 ///
 /// Coexists with other Hyper tools: if Caps Lock is already mapped to an
 /// F-key (Raycast uses F20), skil.li adopts that key and never touches the
-/// mapping. It only installs Caps Lock → F18 when no mapping exists at all,
-/// and removes it again on quit.
+/// mapping. It only installs Caps Lock → F18 when nothing is mapped, and
+/// removes it again on quit.
+///
+/// The mapping lives on the keyboard event driver, not on every HID service.
+/// A driver that appears later (or whose `UserKeyMapping` is empty) sends
+/// real Caps Lock while older services still show Caps Lock → F18.
+/// `activate` and `watchKeyboards` rewrite only a mapping skil.li owns, onto
+/// those empty drivers.
 @MainActor
 final class HyperKeyRemapper {
     private static let hidutil = URL(fileURLWithPath: "/usr/bin/hidutil")
@@ -17,6 +25,16 @@ final class HyperKeyRemapper {
 
     private(set) var plan: HyperKeyPlan?
     private var ownsMapping = false
+    private var stopped = false
+    private var refreshQueued = false
+    private var notifyPort: IONotificationPortRef?
+    private var keyboardIterators: [io_iterator_t] = []
+    private var wakeObserver: NSObjectProtocol?
+
+    /// The trigger changed after launch (a keyboard came up with no mapping
+    /// and skil.li installed its own). The router is built from the first
+    /// `activate` before this is set.
+    var onTriggersChanged: ((Set<CGKeyCode>) -> Void)?
 
     /// Key codes that act as the Hyper trigger in the event tap.
     var triggerKeyCodes: Set<CGKeyCode> {
@@ -62,22 +80,52 @@ final class HyperKeyRemapper {
 
     @discardableResult
     func activate() -> HyperKeyPlan {
-        let existing = HyperKeyPlanner.parseHIDUtilOutput(run(["property", "--get", "UserKeyMapping"]) ?? "")
-        let plan = HyperKeyPlanner.plan(existing: existing)
+        refresh()
+        return plan ?? .leaveAlone
+    }
 
-        switch plan {
-        case .install(let mapping):
-            ownsMapping = set([mapping])
-        case .adopt(let usage):
-            // Our own mapping left behind by a crash looks like an adoption.
-            ownsMapping = UserDefaults.standard.bool(forKey: Self.installedDefaultsKey)
-                && usage == HIDKeyMapping.f18
-        case .leaveAlone:
-            ownsMapping = false
+    /// Keyboard services that appear after launch, and wake: a new event
+    /// driver does not inherit `UserKeyMapping`.
+    ///
+    /// ponytail: a mapping cleared on a driver that stays the same object,
+    /// with no wake and no new service, is noticed at the next wake or
+    /// launch. Apple's documented loss is the service going away (TN2450).
+    func watchKeyboards() {
+        guard !stopped, notifyPort == nil else { return }
+        let port = IONotificationPortCreate(kIOMainPortDefault)
+        guard let port else { return }
+        let source = IONotificationPortGetRunLoopSource(port).takeUnretainedValue()
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        notifyPort = port
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        for name in ["AppleHIDKeyboardEventDriverV2", "AppleUserHIDEventService"] {
+            var iterator: io_iterator_t = 0
+            let matching = IOServiceMatching(name) as CFDictionary
+            let status = IOServiceAddMatchingNotification(
+                port, kIOMatchedNotification, matching, skilliKeyboardServiceAppeared, context, &iterator)
+            guard status == KERN_SUCCESS else { continue }
+            keyboardIterators.append(iterator)
+            // Arming requires the first iterator to be emptied. Existing
+            // drivers are already handled by `activate`.
+            skilliKeyboardServiceAppeared(context, iterator)
         }
-        UserDefaults.standard.set(ownsMapping, forKey: Self.installedDefaultsKey)
-        self.plan = plan
-        return plan
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.keyboardServiceAppeared() }
+        }
+    }
+
+    fileprivate func keyboardServiceAppeared() {
+        guard !stopped, !refreshQueued else { return }
+        refreshQueued = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.refreshQueued = false
+                self.refresh()
+            }
+        }
     }
 
     /// Caps Lock as the welcome shows it: mapped by skil.li, by another
@@ -91,6 +139,8 @@ final class HyperKeyRemapper {
     }
 
     func deactivate() {
+        stopped = true
+        stopWatching()
         guard ownsMapping else { return }
         if set([]) {
             ownsMapping = false
@@ -98,7 +148,91 @@ final class HyperKeyRemapper {
         }
     }
 
+    private func refresh() {
+        guard !stopped else { return }
+        // A failed read is not an empty mapping. Treating it as one would
+        // install Caps Lock → F18 over a mapping hidutil did not show.
+        guard let property = run(["property", "--get", "UserKeyMapping"]) else { return }
+        let listed = run(["list", "--matching", "keyboard", "--ndjson"]) ?? ""
+        let keyboards = HyperKeyPlanner.parseKeyboardServices(listed)
+        let services = HyperKeyPlanner.parseHIDUtilServices(property)
+        // A keyboard that appeared between the two reads has no service line.
+        // Missing is not empty: the next wake or service event reads again.
+        guard HyperKeyPlanner.mappingsWereRead(for: keyboards, in: services) else { return }
+        apply(HyperKeyPlanner.repair(keyboards: keyboards, services: services))
+    }
+
+    private func apply(_ repair: HyperKeyRepair) {
+        guard !stopped else { return }
+        let before = triggerKeyCodes
+        switch repair.plan {
+        case .install(let mapping):
+            let wrote = repair.writeEverywhere ? set([mapping]) : write(mapping, onto: repair.unmapped)
+            ownsMapping = wrote
+            if wrote { noteWrote(mapping.destination) }
+        case .adopt(let usage):
+            let owned = (ownsMapping || UserDefaults.standard.bool(forKey: Self.installedDefaultsKey))
+                && usage == HIDKeyMapping.f18
+            ownsMapping = owned
+            if owned {
+                let mapping = HIDKeyMapping(source: HIDKeyMapping.capsLock, destination: HIDKeyMapping.f18)
+                if write(mapping, onto: repair.unmapped) { noteWrote(mapping.destination) }
+            }
+        case .leaveAlone:
+            ownsMapping = false
+        }
+        UserDefaults.standard.set(ownsMapping, forKey: Self.installedDefaultsKey)
+        plan = repair.plan
+        let after = triggerKeyCodes
+        if after != before { onTriggersChanged?(after) }
+    }
+
+    /// Per keyboard, and only where the array is empty, so another mapping
+    /// on that driver is not replaced. `false` when nothing was written.
+    private func write(_ mapping: HIDKeyMapping, onto keyboards: [HIDKeyboard]) -> Bool {
+        var wrote = false
+        for keyboard in keyboards where set([mapping], on: keyboard) {
+            wrote = true
+        }
+        return wrote
+    }
+
+    private func noteWrote(_ usage: UInt64) {
+        Log.input.notice("Hyper Key: wrote Caps Lock → \(Self.name(forUsage: usage), privacy: .public)")
+    }
+
+    private func stopWatching() {
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+            self.wakeObserver = nil
+        }
+        for iterator in keyboardIterators { IOObjectRelease(iterator) }
+        keyboardIterators.removeAll()
+        if let notifyPort {
+            let source = IONotificationPortGetRunLoopSource(notifyPort).takeUnretainedValue()
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            IONotificationPortDestroy(notifyPort)
+            self.notifyPort = nil
+        }
+    }
+
     private func set(_ mappings: [HIDKeyMapping]) -> Bool {
+        set(mappings, matching: nil)
+    }
+
+    private func set(_ mappings: [HIDKeyMapping], on keyboard: HIDKeyboard) -> Bool {
+        let matching: [String: Any] = [
+            "VendorID": keyboard.vendorID,
+            "ProductID": keyboard.productID,
+            "LocationID": keyboard.locationID,
+            "PrimaryUsagePage": 1,
+            "PrimaryUsage": 6,
+            "Product": keyboard.product
+        ]
+        return set(mappings, matching: matching)
+    }
+
+    private func set(_ mappings: [HIDKeyMapping], matching: [String: Any]?) -> Bool {
         let payload: [String: Any] = [
             "UserKeyMapping": mappings.map {
                 [
@@ -108,9 +242,18 @@ final class HyperKeyRemapper {
             }
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: payload),
-              let json = String(data: data, encoding: .utf8),
-              run(["property", "--set", json]) != nil
+              let json = String(data: data, encoding: .utf8)
         else {
+            Log.input.error("hidutil --set failed")
+            return false
+        }
+        var arguments = ["property", "--set", json]
+        if let matching,
+           let matchData = try? JSONSerialization.data(withJSONObject: matching),
+           let match = String(data: matchData, encoding: .utf8) {
+            arguments = ["property", "--matching", match, "--set", json]
+        }
+        guard run(arguments) != nil else {
             Log.input.error("hidutil --set failed")
             return false
         }
@@ -157,5 +300,24 @@ final class HyperKeyRemapper {
 
     static func name(forUsage usage: UInt64) -> String {
         functionKeys.first { $0.usage == usage }?.name ?? String(format: "0x%llX", usage)
+    }
+}
+
+/// IOKit calls this on the run loop the notification port is added to.
+/// Drain the iterator or no further match is delivered. The refresh itself
+/// waits until the callback has returned.
+private func skilliKeyboardServiceAppeared(
+    _ context: UnsafeMutableRawPointer?,
+    _ iterator: io_iterator_t
+) {
+    while case let service = IOIteratorNext(iterator), service != 0 {
+        IOObjectRelease(service)
+    }
+    guard let context else { return }
+    let remapper = Unmanaged<HyperKeyRemapper>.fromOpaque(context).takeUnretainedValue()
+    DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+            remapper.keyboardServiceAppeared()
+        }
     }
 }

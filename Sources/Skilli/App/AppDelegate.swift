@@ -823,6 +823,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.actions.perform(action, triggeredAt: triggeredAt)
         }
         self.router = router
+        remapper.onTriggersChanged = { [weak self] codes in
+            self?.router?.useTriggers(codes)
+        }
+        if case .normal = mode { remapper.watchKeyboards() }
         router.onTypedKey = { [weak self] event in self?.snippetExpander.keyDown(event) ?? false }
         router.onHyperChange = { [weak self] held, tapped in self?.shownWelcome?.hyperChanged(held: held, tapped: tapped) }
         router.forwardToLauncher = { [weak self] event in
