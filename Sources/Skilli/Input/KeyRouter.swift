@@ -12,7 +12,7 @@ final class KeyRouter {
 
     private var engine: BindingEngine<SkilliAction>
     private var hyper = HyperKeyMachine()
-    private let triggerKeyCodes: Set<CGKeyCode>
+    private var triggerKeyCodes: Set<CGKeyCode>
     private let layout: KeyboardLayout
     private let overlay: LeaderOverlay
     private let onAction: ActionHandler
@@ -61,6 +61,12 @@ final class KeyRouter {
         self.layout = layout
         self.overlay = overlay
         self.onAction = onAction
+    }
+
+    /// The Hyper trigger changed after a keyboard driver came up unmapped.
+    func useTriggers(_ keyCodes: Set<CGKeyCode>) {
+        triggerKeyCodes = keyCodes
+        secureHotKeys.useTriggers(keyCodes)
     }
 
     func start() -> Bool {

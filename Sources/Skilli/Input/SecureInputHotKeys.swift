@@ -21,7 +21,7 @@ final class SecureInputHotKeys {
 
     private static let signature: OSType = 0x536B5369
     private let layout: KeyboardLayout
-    private let triggers: Set<CGKeyCode>
+    private var triggers: Set<CGKeyCode>
     private let onLauncher: (CGKeyCode) -> Void
     private let onHyper: (Bool) -> Void
     private let hyperIsHeld: () -> Bool
@@ -71,6 +71,11 @@ final class SecureInputHotKeys {
         clear()
         if let handler { RemoveEventHandler(handler) }
         handler = nil
+    }
+
+    func useTriggers(_ triggers: Set<CGKeyCode>) {
+        self.triggers = triggers
+        refresh()
     }
 
     func replaceChords(_ chords: [Chord]) {
