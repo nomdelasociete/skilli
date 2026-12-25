@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Puts what the GitHub Actions release needs (.github/workflows/release.yml)
-# in this repository's `release` environment, once; again to replace one.
-# Read from files and hidden prompts, sent with gh, never printed or kept.
+# Puts release credentials in this repository's GitHub `release` environment,
+# once; again to replace one. Woodpecker (.woodpecker/release.yml) does not
+# read them: recreate the same names there as secrets, former GitHub
+# variables included. Read from files and hidden prompts, sent with gh,
+# never printed or kept.
 #
 #   script/release/ci-secrets.sh <Developer ID .p12> <AuthKey_XXXXXXXXXX.p8>
 #

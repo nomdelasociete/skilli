@@ -22,7 +22,7 @@ settings, remote access), home paths of real accounts, or internal
 infrastructure. Test data uses invented people (Jean-François Martaing, Margot
 Martin, Camille), `example.com` addresses and `/Users/me` paths. Machine notes
 stay outside the repository. The self-tests and their data never ship: they
-compile only with `SKILLI_SELFTEST`. `.github/workflows/hygiene.yml` checks
+compile only with `SKILLI_SELFTEST`. `.woodpecker/hygiene.yml` checks
 every pull request for the generic cases (keys, home paths, remote access).
 
 ## What this is
@@ -244,24 +244,27 @@ never the Mac App Store.
 
 To release: the `release` skill (`.claude/skills/release`). What it runs,
 `script/release/publish.sh` from a clean checkout of main (2026-10-18:
-"distributed from our website and ideally from brew"). It runs on GitHub's
-Macs (2026-10-19: not the developer's Mac, and the Mac mini is for other apps'
-tests): `.github/workflows/release.yml`, started by the maintainer from
-skil.li (the "Release skil.li" skillie, `script/release/release.skilli`:
-Patch, Minor or Critical patch; the run followed in the menu bar,
-docs/github-workflow-runs.md) or by hand (`gh workflow run release.yml -f
-bump=patch`), on the `xcode-27` runner (macOS 27, Xcode 27.1, free for a
-public repository), in the `release` environment: the maintainer approves each run,
-`main` only, and every credential is there (secrets `DEVELOPER_ID_P12` and
-its password, `NOTARY_API_KEY`, `SPARKLE_ED_PRIVATE_KEY`,
-`HOMEBREW_TAP_TOKEN`, `SKILLI_KLIPY_KEY`; variables `NOTARY_KEY_ID`,
-`NOTARY_ISSUER_ID`, `SKILLI_SPARKLE_PUBLIC_ED_KEY`), put once by
-`script/release/ci-secrets.sh`. The scripts read each credential from the
-environment first, else from this Mac's login keychain as before (the
-Klipy key aside: from the Mac's own skil.li in /Applications, never the keychain),
-so a release from a Mac still works. A pull request that touches the release
-(the workflow, `script/release/`, `project.yml`, `Config/`) is built there
-unsigned, its unit tests run.
+"distributed from our website and ideally from brew"). It runs on a
+Woodpecker agent labeled `darwin/arm64` (Xcode 27.1 via
+`sudo xcode-select -s /Applications/Xcode_27.1.app`; not the developer's Mac,
+and the Mac mini is for other apps' tests): `.woodpecker/release.yml`,
+started by hand on https://ci.nomdelasociete.dev (`event: manual`, `main`
+only, env `BUMP=patch` or `minor`, `CRITICAL=true` or `false`). Woodpecker
+has no GitHub `release` environment, so a manual run is not held for
+approval. Credentials are Woodpecker secrets: `DEVELOPER_ID_P12` and its
+password, `NOTARY_API_KEY`, `SPARKLE_ED_PRIVATE_KEY`, `HOMEBREW_TAP_TOKEN`
+(env `SKILLI_TAP_TOKEN`), `SKILLI_KLIPY_KEY`, `GH_TOKEN`, plus the former
+variables now secrets `SKILLI_SPARKLE_PUBLIC_ED_KEY`, `NOTARY_KEY_ID` (env
+`SKILLI_NOTARY_KEY_ID`) and `NOTARY_ISSUER_ID` (env `SKILLI_NOTARY_ISSUER`).
+`script/release/ci-secrets.sh` still writes the GitHub `release` environment;
+Woodpecker does not read it. The "Release skil.li" skillie
+(`script/release/release.skilli`) still calls GitHub `workflow_dispatch` and
+the GitHub environment approval, so it no longer starts this release. The
+scripts read each credential from the environment first, else from this Mac's
+login keychain as before (the Klipy key aside: from the Mac's own skil.li in
+/Applications, never the keychain), so a release from a Mac still works. A
+pull request that touches the release (the workflow, `script/release/`,
+`project.yml`, `Config/`) is built there unsigned, and its unit tests run.
 
 0. The version (2026-10-30: no bump pull request any more): the newest
    release tag `v<version>-<build>` raised by the run's `bump` (patch,
@@ -279,12 +282,12 @@ unsigned, its unit tests run.
    builds leave both empty: no updater (`SoftwareUpdate.isConfigured`), no
    Check for Updates…, so they never replace themselves with a release.
 2. `package.sh`: the app notarized (`notarytool`: an App Store Connect API
-   key in GitHub Actions, else the keychain profile `dsmn-notary`: the same
+   key in the environment, else the keychain profile `dsmn-notary`: the same
    Apple team) and stapled; its zip (what Sparkle
    downloads) and a DMG with an Applications link, signed, notarized,
    stapled: `dist/release/files/skil.li-<version>-<build>.{zip,dmg}`.
 3. `appcast.sh`: Sparkle's feed for the zip, signed with the EdDSA key
-   (`SKILLI_SPARKLE_KEY_FILE` in GitHub Actions, else the login keychain's,
+   (`SKILLI_SPARKLE_KEY_FILE` in the environment, else the login keychain's,
    account `nomdelasociete-skilli`, made once by `keys.sh`; public key
    `I+4nuoWKfHEjDRI6pOl/wO04kxCWkFSpzglqJMphf24=`). A critical release
    (`SKILLI_CRITICAL_UPDATE=true`, the workflow's `critical` input) is
@@ -3620,7 +3623,7 @@ re-investigating.
   (Settings → GIFs → Advanced, Keychain account `klipy`, read once and
   kept in memory: never the Keychain on a key), else skil.li's, put in the
   Release build by `script/release/build.sh` (`SKILLI_KLIPY_KEY`: the
-  `release` environment's secret on GitHub Actions; on a Mac, the key
+  Woodpecker secret `SKILLI_KLIPY_KEY`; on a Mac, the key
   inside its own skil.li in /Applications, which every Release build there
   carries over; never in the repository nor the keychain, 2026-10-19; Info.plist
   `SkilliKlipyKey`; a release stops without it, and `daily` too unless
