@@ -10,6 +10,9 @@ import SQLite3
 ///
 /// Calls are short and serialized by a lock: the launcher searches on the
 /// main thread (well under a millisecond), OCR writes from a background one.
+///
+/// Linked into SkilliCoreTests through ClipboardSupport. Beyond Foundation,
+/// keep dependencies limited to SkilliCore, SQLite3 and Log.
 final class ClipboardStore: @unchecked Sendable {
     struct Item: Identifiable, Equatable, Sendable {
         enum Kind: String, Sendable {
@@ -98,14 +101,16 @@ final class ClipboardStore: @unchecked Sendable {
             .appendingPathComponent("skil.li/Clipboard", isDirectory: true)
     }
 
-    init(folder: URL) throws {
+    /// With `inMemory: true` only SQLite lives in memory. Images and link
+    /// previews still use `folder`, so tests supply a temporary directory.
+    init(folder: URL, inMemory: Bool = false) throws {
         self.folder = folder
         let manager = FileManager.default
         try manager.createDirectory(at: folder.appendingPathComponent("images", isDirectory: true), withIntermediateDirectories: true)
         try manager.createDirectory(at: folder.appendingPathComponent("previews", isDirectory: true), withIntermediateDirectories: true)
         // What people copy is private: only the user reads this folder.
         try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
-        let path = folder.appendingPathComponent("history.sqlite").path
+        let path = inMemory ? ":memory:" : folder.appendingPathComponent("history.sqlite").path
         guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
             let message = db.map { String(cString: sqlite3_errmsg($0)) } ?? "cannot open"
             sqlite3_close(db)

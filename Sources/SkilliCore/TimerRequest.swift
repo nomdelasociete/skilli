@@ -43,7 +43,10 @@ public struct TimerRequest: Equatable, Sendable {
         ]
         // "1:30" is minutes and seconds; "1:02:03" hours too.
         if let match = text.range(of: #"\b\d{1,2}(:\d{2}){1,2}\b"#, options: .regularExpression) {
-            let parts = text[match].split(separator: ":").compactMap { Int($0) }
+            let fields = text[match].split(separator: ":")
+            let parts = fields.compactMap { Int($0) }
+            // The regex also matches decimal digits Int cannot read.
+            guard parts.count == fields.count else { return nil }
             let seconds = parts.count == 3 ? parts[0] * 3_600 + parts[1] * 60 + parts[2] : parts[0] * 60 + parts[1]
             return (seconds, match)
         }
@@ -58,17 +61,20 @@ public struct TimerRequest: Equatable, Sendable {
                 Range(result.range(at: index), in: piece).map { String(piece[$0]) }
             }
             func seconds(of unit: String?) -> Int { units.first { $0.names.contains(unit ?? "") }?.seconds ?? 60 }
-            let amount = Double(group(1)?.replacingOccurrences(of: ",", with: ".") ?? "") ?? 0
             let first = seconds(of: group(2))
-            var total = Int((amount * Double(first)).rounded())
-            if let extra = group(3).flatMap(Int.init) {
+            guard let raw = group(1), let amount = Double(raw.replacingOccurrences(of: ",", with: ".")),
+                  var total = Int(exactly: (amount * Double(first)).rounded()) else { return nil }
+            if let digits = group(3) {
                 // "1h30" is 30 minutes more; "2 min 30" 30 seconds more.
-                total += extra * (group(4).map(seconds(of:)) ?? first / 60)
+                let unit = group(4).map(seconds(of:)) ?? first / 60
+                guard let extra = Int(digits), unit == 0 || extra <= (Int.max - total) / unit else { return nil }
+                total += extra * unit
             }
             return (total, match)
         }
         // A bare number is minutes: "timer 10".
-        if let match = text.range(of: #"\b\d+\b"#, options: .regularExpression), let minutes = Int(text[match]) {
+        if let match = text.range(of: #"\b\d+\b"#, options: .regularExpression),
+           let minutes = Int(text[match]), minutes <= Int.max / 60 {
             return (minutes * 60, match)
         }
         return nil

@@ -35,6 +35,13 @@ final class TimerRequestTests: XCTestCase {
         XCTAssertNil(parse("timer 48 h"), "a day at most")
     }
 
+    func testUnrepresentableDurationsAreRejected() {
+        for value in ["\(Int.max)h", String(Int.max), "1h\(Int.max)", "1m\(Int.max)s", "١:٣٠",
+                      "30 s 99999999999999999999", "10 min ٣٠"] {
+            XCTAssertNil(parse("timer " + value), value)
+        }
+    }
+
     func testClockAndSpoken() {
         XCTAssertEqual(TimerRequest.clock(581), "9:41")
         XCTAssertEqual(TimerRequest.clock(3_723), "1:02:03")

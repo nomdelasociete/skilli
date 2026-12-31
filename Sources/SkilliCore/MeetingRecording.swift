@@ -413,6 +413,11 @@ public struct TrackTimeline: Sendable {
     private var stop: Double?
     /// The device's sample time of the next frame, while a run goes on.
     private var next: Double?
+    /// A late timestamp within a run must not move its start forward and
+    /// turn the next consecutive samples into apparent duplicates.
+    private var runHostStart = -Double.infinity
+    /// Furthest accepted end on the host clock, even across device restarts.
+    private var hostThrough = -Double.infinity
     /// The part of the recording (between pauses) the run is in.
     private var part = -1
     /// A jump of the sample time past this is a new timeline (a device
@@ -513,9 +518,26 @@ public struct TrackTimeline: Sendable {
             let last = end.map { min(frames, first(from: $0)) } ?? frames
             var from = index
             let to = max(from + 1, last)
+            let hostStart = hostTime + Double(from) / rate
+            let hostEnd = hostTime + Double(to) / rate
+            let sampleStart = sampleTime + Double(from)
+            let sampleEnd = sampleTime + Double(to)
+            // Ignore an old piece before it can move either clock or add a
+            // resume jump. Compare to half a frame, not half a buffer: even
+            // one new frame of a partial overlap counts. A short buffer
+            // following a long one can end early by the host clock despite
+            // starting later and following exactly on the device clock.
+            let continuous = part == self.part && sampleStart == next && hostStart >= runHostStart
+            if part < self.part || (!continuous && (hostEnd - hostThrough) * rate < 0.5) {
+                index = to
+                continue
+            }
             var keep: Int = 0
-            if let next, part == self.part, abs(sampleTime + Double(from) - next) <= Self.longestGap * rate {
-                let gap = Int((sampleTime + Double(from) - next).rounded())
+            // The host advanced but the entire piece is behind on the
+            // sample clock: the device stepped back. Start a new run.
+            if let next, part == self.part, sampleEnd - next >= 0.5,
+               abs(sampleStart - next) <= Self.longestGap * rate {
+                let gap = Int((sampleStart - next).rounded())
                 if gap > 0 {
                     pieces.append(.silence(gap))
                     written += gap
@@ -529,7 +551,7 @@ public struct TrackTimeline: Sendable {
                 let limit = max(1, Self.driftTolerance * rate)
                 keep = drift > limit && to - from > 2 ? -1 : drift < -limit && to > from ? 1 : 0
             } else {
-                let target = Int((fileTime(of: hostTime + Double(from) / rate) * rate).rounded())
+                let target = Int((fileTime(of: hostStart) * rate).rounded())
                 if next != nil, self.part >= 0, part != self.part { resumeJumps.append(target - written) }
                 if target > written {
                     pieces.append(.silence(target - written))
@@ -537,6 +559,7 @@ public struct TrackTimeline: Sendable {
                 } else if target < written {
                     from = min(to, from + written - target)
                 }
+                runHostStart = hostStart
                 drift = 0
             }
             if from < to {
@@ -556,7 +579,8 @@ public struct TrackTimeline: Sendable {
                 written += to - from + keep
                 drift += Double(keep)
             }
-            next = sampleTime + Double(to)
+            hostThrough = max(hostThrough, hostEnd)
+            next = sampleEnd
             self.part = part
             index = to
         }
