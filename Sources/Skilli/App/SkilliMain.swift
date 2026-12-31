@@ -17,7 +17,7 @@ enum SkilliMain {
                 try DemoInspect.run(options)
                 return
                 #else
-                throw InspectOptions.Problem("--demo --inspect requires a build with SKILLI_SELFTEST")
+                throw InspectOptions.Problem("--demo --inspect requires a Debug build")
                 #endif
             }
         } catch {

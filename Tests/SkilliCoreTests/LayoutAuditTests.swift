@@ -24,12 +24,23 @@ final class LayoutAuditTests: XCTestCase {
         }
         let options = try XCTUnwrap(InspectOptions.parse(["--inspect", "--mode", "settings", "--pane", "Auto Quit",
                                                          "--appearance", "light", "--demo", "--screenshot", "demo.png",
-                                                         "--output", "demo.json", "--query", "two words"]))
+                                                         "--output", "demo.json"]))
         XCTAssertEqual(options.pane, "Auto Quit")
         XCTAssertEqual(options.appearance, .light)
-        XCTAssertEqual(options.query, "two words")
+        XCTAssertEqual(try InspectOptions.parse(flags + ["--query", "two words"])?.query, "two words")
         XCTAssertEqual(options.screenshotPath, "demo.png")
         XCTAssertEqual(options.outputPath, "demo.json")
+    }
+
+    func testQueryOnlyWhereItAffectsTheFixture() throws {
+        for mode in InspectOptions.Mode.allCases {
+            let args = flags + ["--mode", mode.rawValue, "--query", "Camille"]
+            if mode == .settings || mode == .recorder {
+                XCTAssertThrowsError(try InspectOptions.parse(args))
+            } else {
+                XCTAssertEqual(try InspectOptions.parse(args)?.query, "Camille")
+            }
+        }
     }
 
     func testMalformedInvocationNeverFallsBackToNormal() {
@@ -50,6 +61,47 @@ final class LayoutAuditTests: XCTestCase {
         XCTAssertEqual(audit.findings.first?.path, "/tree/children/1")
         XCTAssertEqual(audit.findings.first?.frame, nodes[1].frame)
         XCTAssertTrue(LayoutAudit.inspect(root(nodes, role: .scroll)).findings.isEmpty)
+    }
+
+    func testCollapsedContainerDoesNotHideItsChildren() {
+        let collapsed = CGRect(origin: frame.origin, size: .zero)
+        let button = ViewNode(className: "Button", role: .control, frame: frame)
+        let container = ViewNode(className: "Stack", role: .container, frame: collapsed, children: [button])
+        let audit = LayoutAudit.inspect(root([container]))
+        XCTAssertEqual(audit.nodeCount, 3)
+        XCTAssertEqual(audit.findings.map(\.kind), [.outOfBounds, .missingAccessibilityLabel])
+        XCTAssertTrue(audit.findings.allSatisfy { $0.path == "/tree/children/0/children/0" })
+
+        let hidden = ViewNode(className: "Stack", role: .container, frame: collapsed, isHidden: true, children: [button])
+        XCTAssertTrue(LayoutAudit.inspect(root([hidden])).findings.isEmpty)
+    }
+
+    func testZeroSizeIsReportedForVisibleContentOnly() {
+        let zero = CGRect(x: 20, y: 30, width: 0, height: 0)
+        let nodes = [
+            ViewNode(className: "Button", role: .control, title: "OK", frame: CGRect(x: 20, y: 30, width: 0, height: 15)),
+            ViewNode(className: "Field", role: .editable, accessibilityLabel: "Find", frame: CGRect(x: 20, y: 30, width: 30, height: 0)),
+            ViewNode(className: "Label", role: .text, text: "Size", frame: zero),
+            ViewNode(className: "Button", role: .control, frame: zero, isHidden: true),
+            ViewNode(className: "Label", role: .text, frame: zero.offsetBy(dx: 200, dy: 0)),
+            ViewNode(className: "Background", role: .decoration, frame: zero)
+        ]
+        let findings = LayoutAudit.inspect(root(nodes, role: .scroll)).findings
+        XCTAssertEqual(findings.map(\.kind), [.zeroSize, .zeroSize, .zeroSize])
+        XCTAssertEqual(findings.map(\.path), ["/tree/children/0", "/tree/children/1", "/tree/children/2"])
+    }
+
+    func testImageOverTextButNotHiddenOrDecorativeImages() {
+        let icon = CGRect(x: 20, y: 23, width: 16, height: 16)
+        let nodes = [
+            ViewNode(className: "Label", role: .text, text: "Search", frame: frame),
+            ViewNode(className: "Icon", role: .image, frame: icon),
+            ViewNode(className: "Icon", role: .image, frame: icon, isHidden: true),
+            ViewNode(className: "Background", role: .decoration, frame: icon)
+        ]
+        let findings = LayoutAudit.inspect(root(nodes)).findings
+        XCTAssertEqual(findings.map(\.kind), [.siblingOverlap])
+        XCTAssertEqual(findings.first?.frame, icon)
     }
 
     func testOverlapOnlyBetweenVisibleContent() {
@@ -103,6 +155,7 @@ final class LayoutAuditTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(InspectReport.self, from: data), report)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertNil(json["screenshotPath"])
+        XCTAssertEqual(json["fixture"] as? Bool, true)
         XCTAssertEqual(json["mode"] as? String, "launcher")
         XCTAssertEqual(json["windowSize"] as? [Int], [100, 40])
         XCTAssertEqual(json["nodeCount"] as? Int, 2)

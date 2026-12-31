@@ -803,17 +803,20 @@ final class LauncherController: NSObject {
     }
 
     #if SKILLI_SELFTEST
+    private var inspectingClipboard = false
+
     /// Populate the existing panel without show, prewarm, field editing or
     /// a live search (even a query that looks like a mode prefix is inert).
     func prepareInspection(_ options: InspectOptions, rows: [LauncherItem]) {
         searchField.stringValue = options.query
         results = rows
         if options.mode == .clipboard {
+            inspectingClipboard = true
             mode = .clipboard
             modeChip.isHidden = false
             showClipboardChip()
             setSplit(.clipboard)
-            if case .clip(let copy) = rows.first { sectionHeader.stringValue = ClipboardDay.header(copy.copiedAt) }
+            sectionHeader.stringValue = clipDay(atRow: 0) ?? ""
         } else {
             sectionHeader.stringValue = options.query.isEmpty ? "Suggestions" : "Results"
         }
@@ -4391,6 +4394,9 @@ final class LauncherController: NSObject {
         if item.isPinned, clipOnly == nil, searchField.stringValue.trimmingCharacters(in: .whitespaces).isEmpty { return "Pinned" }
         // Found by a close word: said, with the word typed.
         if clipCloseWords != nil { return "Close to “\(searchField.stringValue.trimmingCharacters(in: .whitespaces))”" }
+        #if SKILLI_SELFTEST
+        if inspectingClipboard { return DemoInspect.clipDate(item.copiedAt, header: true) }
+        #endif
         return ClipboardDay.header(item.copiedAt)
     }
 
@@ -5054,6 +5060,7 @@ final class LauncherController: NSObject {
         searchField.focusRingType = .none
         searchField.font = Theme.Font.search
         searchField.placeholderString = "Search"
+        searchField.setAccessibilityLabel("Search skil.li")
         searchField.cell?.isScrollable = true
         searchField.cell?.wraps = false
         searchField.delegate = self
@@ -5498,6 +5505,13 @@ extension LauncherController: NSTableViewDataSource, NSTableViewDelegate {
         return snippet.keyword.count > 12 ? snippet.keyword.prefix(11) + "…" : snippet.keyword
     }
 
+    private func clipTime(_ date: Date) -> String {
+        #if SKILLI_SELFTEST
+        if inspectingClipboard { return DemoInspect.clipDate(date, header: false) }
+        #endif
+        return ClipboardDay.short(date)
+    }
+
     private func configure(_ cell: ResultCellView, for item: LauncherItem) {
         switch item {
         case .app(let entry):
@@ -5637,7 +5651,7 @@ extension LauncherController: NSTableViewDataSource, NSTableViewDelegate {
             // Beside the preview, which says the rest: when it was copied,
             // and the line a search found it by.
             cell.fitsAccessory = true
-            cell.configure(title: item.title(searched: clipWordsShown), accessory: ClipboardDay.short(item.copiedAt), icon: icon(for: item))
+            cell.configure(title: item.title(searched: clipWordsShown), accessory: clipTime(item.copiedAt), icon: icon(for: item))
         case .setup(let permission):
             // Only Accessibility's opens the setup window; the others ask
             // right here (D7).

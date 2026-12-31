@@ -81,12 +81,33 @@ enum DemoInspect {
         return rows
     }
 
+    // Fix all three dates (list, day header and preview) to the same
+    // calendar, time zone and reference day in this isolated process.
+    private static let locale = Locale(identifier: "en_US_POSIX")
+    private static let reference = Date(timeIntervalSince1970: 1_700_000_000)
+    private static let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        return calendar
+    }()
+
+    static func clipDate(_ date: Date, header: Bool) -> String {
+        header ? ClipboardDay.header(date, now: reference, calendar: calendar, locale: locale)
+               : ClipboardDay.short(date, now: reference, calendar: calendar, locale: locale)
+    }
+
     private static func copies(_ query: String) -> [LauncherItem] {
-        let texts = ["Camille will review the project brief on Friday.", "Margot Martin", "camille@example.com",
-                     "#368A7B", "Weekly review", "Jean-François Martaing", "Design notes", "Meeting agenda"]
+        let formatter = ClipboardPreviewView.copied
+        formatter.locale = locale
+        formatter.timeZone = calendar.timeZone
+        formatter.calendar = calendar
+        formatter.doesRelativeDateFormatting = false
+        formatter.dateFormat = "d MMM yyyy 'at' HH:mm"
+        let texts = ["Camille’s brief", "Margot Martin", "hi@example.com",
+                     "#368A7B", "Weekly review", "Jean-François", "Design notes", "Meeting agenda"]
         return texts.enumerated().compactMap { offset, text in
             guard query.isEmpty || text.localizedCaseInsensitiveContains(query) else { return nil }
-            let date = Date(timeIntervalSince1970: 1_700_000_000 - Double(offset * 300))
+            let date = reference.addingTimeInterval(-Double(offset * 300))
             return .clip(ClipboardStore.Item(id: Int64(offset + 1), kind: .text, text: text, ocr: nil, image: nil,
                                              size: nil, app: nil, appName: "Notes", copiedAt: date))
         }
@@ -127,6 +148,8 @@ enum DemoInspect {
             role = field.isEditable ? .editable : field.stringValue.isEmpty ? .decoration : .text
         } else if let textView {
             role = textView.isEditable ? .editable : .text
+        } else if view is NSImageView {
+            role = .image
         } else if view is NSScrollView || view is NSClipView {
             role = .scroll
         } else if button != nil || view is NSSwitch || view is NSSlider || view is NSSegmentedControl ||
