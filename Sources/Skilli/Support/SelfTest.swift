@@ -22990,38 +22990,67 @@ final class SelfTest {
                    + "folder: watched \(watching), joined and found as “graphique” \(joined) (\(saved_?.title.prefix(30) ?? "nothing"), tags “\(saved_?.tags?.prefix(30) ?? "")”)", nil)
     }
 
-    /// Raycast's snippet and quicklink exports become skil.li's own: in the
-    /// self-test's snippets folder and an in-memory quicklinks store.
+    /// Import from Raycast or Alfred: read, reviewed, written and taken
+    /// back, in stores of its own; the same file again adds nothing.
     private func raycastExportsImport() async {
-        let name = "Raycast import: an exported snippets file becomes snippets (a keyword already used left off), a quicklinks file quicklinks with {query}"
-        let snippets = """
-        [{"name": "Raycast Sig Selftest", "text": "Cheers,\\n{clipboard}", "keyword": ";rcx1"},
-         {"name": "Raycast Order Selftest", "text": "Order {uuid}", "keyword": ";rcx1"}]
+        let name = "Import from Raycast: an export's snippets, quicklinks and copies reviewed then written, nothing twice, all taken back but what changed since"
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("skilli-selftest-\(getpid())/import", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        guard let store = try? ClipboardStore(folder: folder.appendingPathComponent("clipboard", isDirectory: true)) else {
+            record(name, false, "no scratch clipboard history", nil)
+            return
+        }
+        let library = SnippetLibrary(folder: folder.appendingPathComponent("snippets", isDirectory: true))
+        let links = QuicklinkStore(fileURL: folder.appendingPathComponent("quicklinks.json"))
+        let history = ClipboardHistory(preferences: context.preferences, store: store, pasteboard: NSPasteboard(name: .init("skilli-selftest-import")))
+        var offered: [String] = []
+        let importer = ImportCenter(snippets: library, quicklinks: links, clipboard: history, preferences: context.preferences, shortcuts: context.shortcuts,
+                                    deletes: UndoableDeletes { title, details, _, _ in offered.append("\(title) \(details)") })
+        let export = """
+        {"snippets": {"snippets": [{"title": "Import Sig Selftest", "text": "Cheers,\\n{clipboard}", "keyword": ";imp1"},
+                                   {"title": "Import Order Selftest", "text": "Order {uuid}", "keyword": ";imp1"},
+                                   {"title": "Import Note Selftest", "text": "Note"}]},
+         "quicklinks": {"quicklinks": [{"name": "npm Search", "link": "https://www.npmjs.com/search?q={Query}"},
+                                       {"name": "Google", "link": "https://www.google.com/search?q={Query}"}]},
+         "clipboardHistory": {"clipboardEntries": [{"title": "Bonjour", "pinned": true, "items": [{"representations":
+             [{"content": "Bonjour Camille, selftest import", "contentType": "text", "mimeType": "text/plain"}]}]}]}}
         """
-        let library = context.snippets
-        let before = Set(library.all.map(\.id))
-        let result = library.importRaycast(Data(snippets.utf8))
-        let added = library.all.filter { !before.contains($0.id) }
-        defer { for snippet in added { library.delete(snippet.id) } }
-        let snippetsOK = result?.imported == 2 && result?.keywordsLeftOff == 1 && result?.unknown == ["{uuid}"]
-            && added.map(\.name).sorted() == ["Raycast Order Selftest", "Raycast Sig Selftest"]
-            && added.first { $0.name == "Raycast Sig Selftest" }?.keyword == ";rcx1"
-            && added.first { $0.name == "Raycast Order Selftest" }?.keyword == ""
-        let notSnippets = library.importRaycast(Data(#"[{"name": "x", "link": "https://x.com"}]"#.utf8)) == nil
+        let file = folder.appendingPathComponent("Raycast.json")
+        try? Data(export.utf8).write(to: file)
+        let before = (snippets: library.all.count, links: links.links.count)
 
-        let store = QuicklinkStore(fileURL: nil)
-        let count = store.links.count
-        let links = """
-        [{"name": "npm Search", "link": "https://www.npmjs.com/search?q={Query}"},
-         {"name": "Google", "link": "https://www.google.com/search?q={Query}"},
-         {"name": "Clip", "link": "https://translate.google.com/?text={clipboard}"}]
-        """
-        let linkResult = store.importRaycast(Data(links.utf8))
-        let npm = store.links.first { $0.name == "npm Search" }
-        let linksOK = linkResult?.imported == 1 && linkResult?.skipped == ["Clip"] && store.links.count == count + 1
-            && npm?.url == "https://www.npmjs.com/search?q={query}" && npm?.takesQuery == true
-        record(name, snippetsOK && notSnippets && linksOK,
-               "snippets: \(result.map { "\($0.imported) imported, \($0.keywordsLeftOff) keyword left off, not filled \($0.unknown)" } ?? "refused"), a quicklinks file refused: \(notSnippets); quicklinks: \(linkResult.map { "\($0.imported) imported (Google already there), left out \($0.skipped)" } ?? "refused"), npm \(npm?.url ?? "missing")", nil)
+        await importer.read(file)
+        guard case .review(let plan)? = importer.step else {
+            record(name, false, "no review: \(String(describing: importer.step))", nil)
+            return
+        }
+        let keepsHistory = context.preferences.clipboardHistory
+        let reviewed = plan.snippets.count == 2 && plan.quicklinks.count == 1 && plan.copies.count == (keepsHistory ? 1 : 0)
+            && plan.skipped.contains { $0.reason == .keywordTaken } && library.all.count == before.snippets
+        await importer.importNow()
+        let copy = store.pinned().first
+        let written = importer.step == nil && library.all.count == before.snippets + 2 && links.links.count == before.links + 1
+            && links.links.last?.url == "https://www.npmjs.com/search?q={query}" && (!keepsHistory || copy?.text == "Bonjour Camille, selftest import")
+            && offered.count == 1
+
+        await importer.read(file)
+        var again = false
+        if case .review(let second)? = importer.step { again = second.isEmpty }
+        importer.cancel()
+
+        // One changed since: it is the user's now.
+        if var note = library.all.first(where: { $0.name == "Import Note Selftest" }) {
+            note.text = "Note, changed"
+            _ = library.save(note)
+        }
+        // One opened since: the user's too.
+        if let link = links.links.last { importer.used(quicklink: link.id) }
+        await importer.undoLast()
+        let takenBack = library.all.count == before.snippets + 1 && library.all.contains { $0.text == "Note, changed" }
+            && links.links.count == before.links + 1 && store.search("").isEmpty && importer.last == nil
+            && importer.undoLine == "Kept, changed or used since: 1 snippet and 1 quicklink."
+        record(name, reviewed && written && again && takenBack,
+               "reviewed \(reviewed) (\(plan.summary)), written \(written) (“\(offered.first ?? "nothing offered")”), again adds nothing \(again), taken back \(takenBack) (“\(importer.undoLine ?? "")”)", nil)
     }
 
     /// Homebrew: "brew hello" finds GNU hello by name with its description,

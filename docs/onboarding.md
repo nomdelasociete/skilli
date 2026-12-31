@@ -285,6 +285,9 @@ The one step that only shows: its title says so ("Try it: …").
   General).
 - **Button:** "Start ↩". It closes the welcome. Nothing is opened for the
   person.
+- **Beside Start, in small:** "Import from Raycast or Alfred…". It ends
+  the welcome as Start does, then opens Settings → Backup and asks for the
+  file (docs/import.md). Nothing waits for it.
 - **Small, at the bottom:** "This welcome stays in the launcher: type
   welcome."
 
@@ -322,7 +325,8 @@ The one step that only shows: its title says so ("Try it: …").
 
 - **No other permission:** D7. Microphone, Calendar, Contacts and the
   rest are asked where they are first used.
-- **No import from Raycast:** hidden until the maintainer has tried it, 2026-10-15.
+- **No step for an import:** a button on the last step is enough
+  (docs/import.md); most people have nothing to bring.
 - **No account, no email, no newsletter, no telemetry.**
 - **No use-case quiz:** the keys are the same for everyone.
 - **No feature tour slides:** NN/g found they do not help. The Catalog is

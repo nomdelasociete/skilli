@@ -80,6 +80,10 @@ layouts, skillies…) to a folder you choose, now or on a schedule, and
 restores from one. Never your clipboard history, nor your meeting
 recordings. Also from the launcher: **Back Up skil.li Now**.
 
+The same pane brings in what another app exported (**Import from Raycast
+or Alfred…**): the file is read on your Mac, and its passphrase is used
+once and never kept.
+
 ## Open source
 
 skil.li is free software under the GPL-3.0. Every line is on

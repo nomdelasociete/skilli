@@ -133,6 +133,7 @@ public enum SettingsSearch {
         ("privacy", "section.automation", "Apps skil.li Sends Commands To"),
         ("privacy", "section.whatLeaves", "What Leaves This Mac"),
         ("backup", "section.backUpNow", "Back Up Now"),
+        ("backup", "section.importFromApps", "Import from Raycast or Alfred"),
         ("backup", "section.backups", "Backups"),
         ("clipboard", "section.clearHistory", "Clear History"),
         ("emoji", "section.wordsLearned", "Words Learned"),

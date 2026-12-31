@@ -123,6 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.preferences.didCompleteSetup = true
             self?.rebuildStatusMenu()
         }
+        setup.model.onImport = { [weak self] in self?.importFromApps() }
         setup.model.onAccessibilityOn = { [weak self] in self?.permissionsChanged() }
         return setup
     }()
@@ -555,6 +556,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.aiActions.offerUndo(title, details: details, undo)
         }
     }
+    /// Import from Raycast or Alfred… (Settings → Backup).
+    private lazy var importer: ImportCenter = {
+        let importer = ImportCenter(snippets: snippetLibrary, quicklinks: quicklinkStore, clipboard: clipboard, preferences: preferences,
+                                    shortcuts: shortcuts, deletes: deletes)
+        // The pane says it itself, when it is what the user looks at.
+        importer.onUndoLine = { [weak self] line in
+            guard let self, !(self.settings.isKey && self.settings.pane == .backup) else { return }
+            self.aiActions.notify(line, caller: "Import", run: nil, seconds: 6)
+        }
+        return importer
+    }()
     private lazy var aiCommands: AICommandsModel = {
         let model = AICommandsModel(library: PromptLibrary.shared, shortcuts: shortcuts)
         model.toolSettings = toolSettings
@@ -618,6 +630,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         runner.runEntry = { [weak self] entry in self?.launcher.run(fromLink: entry) }
         runner.openAddress = { [weak self] url in self?.openQuicklinkAddress(url) }
+        runner.onQuicklinkUsed = { [weak self] id in self?.importer.used(quicklink: id) }
         runner.selectedText = { [weak self] in await self?.selection.read()?.text }
         runner.runSkillie = { [weak self] command, arguments in self?.runScript(command, arguments: arguments) }
         runner.notify = { [weak self] message in self?.aiActions.notify(message, caller: "skil.li Link", run: nil, seconds: 6) }
@@ -966,6 +979,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         toolServer.tools.homebrew = homebrew
         launcher.quicklinks = { [quicklinkStore] in quicklinkStore.links }
         launcher.onOpenURL = { [weak self] url in self?.openQuicklinkAddress(url) }
+        launcher.onQuicklinkUsed = { [weak self] id in self?.importer.used(quicklink: id) }
+        snippetExpander.onUse = { [weak self] id in self?.importer.used(snippet: id) }
         launcher.onOpened = { [weak self] in
             self?.currencyRates.refreshIfDue()
             self?.englishTyping.launcherOpened()
@@ -2178,6 +2193,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.show()
     }
 
+    /// The launcher's Import from Raycast or Alfred… and the welcome's:
+    /// Settings → Backup, its file asked for at once.
+    private func importFromApps() {
+        // An editor open there keeps its edits: the window comes forward,
+        // nothing else.
+        guard !settings.sheetShown else {
+            settings.show()
+            return
+        }
+        settings.show(pane: .backup)
+        // Once the window shows: the panel is modal.
+        DispatchQueue.main.async { [importer] in importer.choose() }
+    }
+
     private func run(_ command: LauncherCommand.ID) {
         switch command {
         case .openSettings:
@@ -2196,6 +2225,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let url = try await backup.backUpNow()
                 return "Backed up to \(BackupPane.shown(url.deletingLastPathComponent()))."
             }
+        case .importFromApps:
+            importFromApps()
         case .checkForUpdates:
             // Sparkle's window says the rest; a build without one says so here.
             let said = checkSkilliForUpdates()
@@ -2313,6 +2344,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.meetingCard.show(MeetingCardView.sample(startingIn: TimeInterval(alert.minutes * 60)), dark: alert.style == .dark)
         }
         context.backup = backup
+        context.importer = importer
         context.emoji = emojiLibrary
         context.gifs = gifLibrary
         context.recordings = recordingLibrary

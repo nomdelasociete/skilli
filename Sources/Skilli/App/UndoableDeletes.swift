@@ -154,6 +154,13 @@ final class UndoableDeletes {
         }
     }
 
+    /// Import from Raycast or Alfred: written at once, most of it out of
+    /// sight, so the strip says what came in; ⌘Z takes it all back
+    /// (`ImportCenter.undoLast` does after the 10 s).
+    func imported(_ summary: String, from source: String, undo: @escaping @MainActor () throws -> Void) {
+        offer("Imported", UndoDelete.details(summary, " from \(source).")) { try undo() }
+    }
+
     /// Settings → Recorder → Remove: Better transcription's files to the
     /// Trash at once (1.6 GB, downloaded again otherwise); ⌘Z moves them
     /// back.

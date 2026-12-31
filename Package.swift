@@ -3,7 +3,9 @@
 import PackageDescription
 
 // SwiftPM covers the platform-independent core so `swift test` runs fast.
-// The app itself is built from `project.yml` (XcodeGen → Skilli.xcodeproj).
+// SkilliStores links to the app's own stores that need nothing else of it
+// (Sources/Skilli), so its tests can make their writes fail; the app does not
+// use it. The app itself is built from `project.yml` (XcodeGen → Skilli.xcodeproj).
 let package = Package(
     name: "Skilli",
     platforms: [
@@ -21,6 +23,16 @@ let package = Package(
             name: "SkilliCoreTests",
             dependencies: ["SkilliCore"],
             path: "Tests/SkilliCoreTests"
+        ),
+        .target(
+            name: "SkilliStores",
+            dependencies: ["SkilliCore"],
+            path: "Sources/SkilliStores"
+        ),
+        .testTarget(
+            name: "SkilliStoresTests",
+            dependencies: ["SkilliCore", "SkilliStores"],
+            path: "Tests/SkilliStoresTests"
         )
     ]
 )

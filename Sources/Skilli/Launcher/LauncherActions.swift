@@ -120,7 +120,8 @@ extension LauncherController {
     /// What ↩ does on a built-in command: a mode or a window opens, the
     /// rest runs (the Catalog's "?" says the same).
     static func returnTitle(_ id: LauncherCommand.ID) -> String {
-        mode(for: id) != nil || [.openSettings, .newWindowLayout, .newEmptyWindowLayout, .newSnippet, .newQuicklink, .newCommand, .recordMeeting, .importRecording].contains(id)
+        mode(for: id) != nil || [.openSettings, .newWindowLayout, .newEmptyWindowLayout, .newSnippet, .newQuicklink, .newCommand, .recordMeeting, .importRecording,
+                                .importFromApps].contains(id)
             ? "Open" : "Run"
     }
 
@@ -591,7 +592,13 @@ extension LauncherController {
             // What Return opens: what is typed, else the selected text.
             let address = link.address(for: quicklinkQuery(link, typed: typed))
             var list = [first, edit(item)]
-            if let address { list.append(copy("Copy Link", address.absoluteString, .copy)) }
+            if let address {
+                let copyLink = copy("Copy Link", address.absoluteString, .copy)
+                list.append(LauncherAction(title: copyLink.title, symbol: copyLink.symbol, key: copyLink.key, group: copyLink.group) { [weak self] in
+                    self?.onQuicklinkUsed?(link.id)
+                    copyLink.run()
+                })
+            }
             // Not on a row offered because nothing matched: never searched
             // for, it is not the one to delete.
             if !fallback {

@@ -160,8 +160,20 @@ A copy of everything skil.li keeps, in a folder you choose.
   history nor the meeting recordings, nor the words said in them. From
   the launcher or Settings.
 - **Scheduled backups** and **Restore** from a backup.
+- **Import from Raycast or Alfred…**: brings your snippets, quicklinks and
+  clipboard history (pins and PNG pictures too) from a Raycast export
+  (`.rayconfig`, with or without a passphrase, or its JSON files), and
+  snippets from an Alfred collection (`.alfredsnippets`), macOS's text
+  replacements (`.plist`), Espanso (`.yml`) or a table (`.csv`, `.tsv`).
+  You see what comes in, and what stays out and why, before anything is
+  written; nothing you have is replaced. ⌘Z for 10 s, or Undo beside Last
+  import until skil.li quits, takes it back, but for what you changed,
+  used or gave a shortcut since. The welcome's last step offers it too.
+  Files encrypted by Raycast 1
+  are not read: use its Export Snippets and Export Quicklinks.
 
-Settings: Back up to · How often · Keep · Back Up Now · Backups.
+Settings: Back up to · How often · Keep · Back Up Now · Import from
+Raycast or Alfred · Backups.
 
 <!-- pane: launcher -->
 ## Launcher

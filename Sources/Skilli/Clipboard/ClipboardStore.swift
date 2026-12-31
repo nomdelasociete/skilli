@@ -159,6 +159,12 @@ final class ClipboardStore: @unchecked Sendable {
         if try !strings("SELECT name FROM pragma_table_info('items')", []).contains("tags") {
             try execute("ALTER TABLE items ADD COLUMN tags TEXT;")
         }
+        // Added later: the import that brought the copy (docs/import.md). A
+        // row's id is given again once it is free: this alone says a row
+        // is still the import's own.
+        if try !strings("SELECT name FROM pragma_table_info('items')", []).contains("import_batch") {
+            try execute("ALTER TABLE items ADD COLUMN import_batch TEXT;")
+        }
         if try !strings("SELECT name FROM pragma_table_info('items_fts')", []).contains("tags") {
             try execute("""
                 DROP TRIGGER IF EXISTS items_ai;
@@ -443,6 +449,177 @@ final class ClipboardStore: @unchecked Sendable {
             }
         }
         return try rows("SELECT \(Self.columns) FROM items WHERE id = ?", [.int(id)])[0]
+    }
+
+    // MARK: - An import's copies
+
+    /// Every copy's identity: what an import already finds here.
+    func hashes() -> Set<String> {
+        lock.lock()
+        defer { lock.unlock() }
+        return Set((try? strings("SELECT hash FROM items", [])) ?? [])
+    }
+
+    /// A copy an import added, as it was then.
+    struct Imported: Equatable, Sendable {
+        /// The import, never given twice (`items.import_batch`).
+        let batch: String
+        let hash: String
+        let pinned: Bool
+        fileprivate let image: String?
+    }
+
+    /// An import that stopped, with pictures it could not remove.
+    struct Unfinished: Error {
+        let cause: any Error
+        let left: [Imported]
+        /// Why they are still there.
+        let problem: any Error
+    }
+
+    /// Copies another app's file brings (`ImportWriter`), at the time they
+    /// were made there, all of them or none. One already here stays as it
+    /// is: not counted again, not moved, its pin untouched. The pinned
+    /// ones come after the user's own pins. `picture` reads a picture's
+    /// file again; one that changed or went since the review is left out.
+    /// Off the main thread.
+    func add(imported copies: [ImportPlan.Copy], at now: Date = .now, picture: (String) -> Data?) throws -> [Imported] {
+        let batch = UUID().uuidString
+        // The pictures' files first, outside the lock: a search on the main
+        // thread does not wait for them.
+        var images: [String: String] = [:]
+        do {
+            for copy in copies {
+                let data: Data?
+                switch copy.content {
+                case .text: continue
+                case .picture(let png, _): data = png
+                case .pictureFile(let path, _): data = picture(path)
+                }
+                guard let data, ImportPlan.hash("image", data) == copy.hash else { continue }
+                let name = UUID().uuidString + ".png"
+                // Named first: one half written goes too.
+                images[copy.hash] = name
+                try data.write(to: imagesFolder.appendingPathComponent(name), options: .atomic)
+            }
+            let added = try insert(copies, images: images, batch: batch, at: now)
+            // Copied here meanwhile: no row holds its file.
+            let held = Set(added.compactMap(\.image))
+            removeImages(images.values.filter { !held.contains($0) })
+            return added
+        } catch {
+            var left: [Imported] = []
+            var problem: (any Error)?
+            for (hash, name) in images {
+                do {
+                    try removeImage(name)
+                } catch {
+                    left.append(Imported(batch: batch, hash: hash, pinned: false, image: name))
+                    problem = problem ?? error
+                }
+            }
+            if let problem { throw Unfinished(cause: error, left: left, problem: problem) }
+            throw error
+        }
+    }
+
+    private func insert(_ copies: [ImportPlan.Copy], images: [String: String], batch: String, at now: Date) throws -> [Imported] {
+        let pins = copies.filter(\.pinned).sorted { $0.copiedAt < $1.copiedAt }.map(\.hash)
+        let pinnedAt = Dictionary(pins.enumerated().map { ($1, now.timeIntervalSince1970 + Double($0) / 1_000) }, uniquingKeysWith: { first, _ in first })
+        lock.lock()
+        defer { lock.unlock() }
+        return try transaction {
+            var added: [Imported] = []
+            for copy in copies {
+                var text = ""
+                var size: String?
+                switch copy.content {
+                case .text(let words): text = words
+                case .picture(_, let pixels), .pictureFile(_, let pixels): size = pixels
+                }
+                let kind = size == nil ? Item.Kind.text : .image
+                let image = images[copy.hash]
+                guard kind == .text || image != nil,
+                      try int64s("SELECT id FROM items WHERE hash = ?", [.text(copy.hash)]).isEmpty else { continue }
+                // Tags empty, not unknown: a picture that came from a file
+                // is never shown to Jev by itself (`untaggedImages`).
+                try run("""
+                    INSERT INTO items (kind, text, ocr, image, size, app_name, hash, copied, tags, pinned, value, import_batch)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, [.text(kind.rawValue), .text(text), .optionalText(copy.ocr), .optionalText(image), .optionalText(size),
+                          .optionalText(copy.appName), .text(copy.hash), .double(copy.copiedAt.timeIntervalSince1970),
+                          kind == .image ? .text("") : .null, pinnedAt[copy.hash].map(Value.double) ?? .null,
+                          .text(ClipboardKind.of(stored: kind.rawValue, text: text).rawValue), .text(batch)])
+                added.append(Imported(batch: batch, hash: copy.hash, pinned: copy.pinned, image: image))
+            }
+            return added
+        }
+    }
+
+    /// All of `body` or none of it. Under the lock.
+    private func transaction<Result>(_ body: () throws -> Result) throws -> Result {
+        try execute("BEGIN IMMEDIATE;")
+        do {
+            let result = try body()
+            try execute("COMMIT;")
+            return result
+        } catch {
+            // SQLite ends some of them by itself (a full disk).
+            guard sqlite3_get_autocommit(db) == 0 else { throw error }
+            do {
+                try execute("ROLLBACK;")
+            } catch let problem {
+                throw StoreError.sqlite("\(error.localizedDescription) What was begun could not be undone: \(problem.localizedDescription)")
+            }
+            throw error
+        }
+    }
+
+    /// Those `add(imported:)` brought gone again (⌘Z on an import), but
+    /// for the ones the user copied, pinned or unpinned since: only rows
+    /// that still carry the import's own mark, never one that took their
+    /// id or their words since. The rows go all or none; `left`: the
+    /// pictures whose file is still there, to try again. Off the main
+    /// thread.
+    func takeBack(_ imported: [Imported]) throws -> (gone: [Int64], kept: Int, left: [Imported], problem: (any Error)?) {
+        lock.lock()
+        defer { lock.unlock() }
+        var gone: [Int64] = []
+        var kept = 0
+        try transaction {
+            for copy in imported {
+                guard try !int64s("SELECT id FROM items WHERE hash = ?", [.text(copy.hash)]).isEmpty else { continue }
+                guard let id = try int64s("""
+                    SELECT id FROM items WHERE hash = ? AND import_batch = ? AND copies = 1 AND (pinned IS NOT NULL) = ?
+                    """, [.text(copy.hash), .text(copy.batch), .int(copy.pinned ? 1 : 0)]).first else {
+                    kept += 1
+                    continue
+                }
+                try run("DELETE FROM items WHERE id = ?", [.int(id)])
+                gone.append(id)
+            }
+        }
+        removePreviews(of: gone)
+        var left: [Imported] = []
+        var problem: (any Error)?
+        for copy in imported {
+            guard let image = copy.image else { continue }
+            do {
+                guard try int64s("SELECT id FROM items WHERE image = ?", [.text(image)]).isEmpty else { continue }
+                try removeImage(image)
+            } catch {
+                left.append(copy)
+                problem = problem ?? error
+            }
+        }
+        return (gone, kept, left, problem)
+    }
+
+    /// Gone, or not there.
+    private func removeImage(_ name: String) throws {
+        do {
+            try FileManager.default.removeItem(at: imagesFolder.appendingPathComponent(name))
+        } catch CocoaError.fileNoSuchFile {}
     }
 
     /// Drops what was copied before `cutoff`, but for the pinned copies.

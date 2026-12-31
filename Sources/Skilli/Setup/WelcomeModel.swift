@@ -94,6 +94,8 @@ final class WelcomeModel {
     @ObservationIgnored var advancesByItself = true
     /// The welcome is done: the window closes.
     var onFinish: (() -> Void)?
+    /// The last step's Import from Raycast or Alfred…, once it closed.
+    var onImport: (() -> Void)?
     /// Asked to show the guide at System Settings' switch.
     var onGrantAccessibility: (() -> Void)?
     /// Accessibility seen on while the window shows: the key tap starts
@@ -175,6 +177,13 @@ final class WelcomeModel {
     func complete() {
         if openAtLogin != loginItem.isEnabled { loginItem.setEnabled(openAtLogin) }
         onFinish?()
+    }
+
+    /// The last step's second way out: done as with Start, then the file
+    /// of the app used before (docs/import.md).
+    func completeAndImport() {
+        complete()
+        onImport?()
     }
 
     /// Later, esc on the first step, ✕: closed, nothing changed.

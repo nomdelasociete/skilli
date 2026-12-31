@@ -55,6 +55,8 @@ struct SettingsContext {
     var tryMeetingAlert: @MainActor (MeetingAlert) -> Void = { _ in }
     /// Settings → Backup.
     var backup: BackupCenter?
+    /// Settings → Backup's Import from Raycast or Alfred….
+    var importer: ImportCenter?
     /// The emoji picker's library: the words learned from picks.
     var emoji: EmojiLibrary?
     var gifs: GIFLibrary?

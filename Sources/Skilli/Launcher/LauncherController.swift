@@ -540,6 +540,9 @@ final class LauncherController: NSObject {
     /// Quicklinks: "g skilli" opens Google's results.
     var quicklinks: (() -> [Quicklink])?
     var onOpenURL: ((URL) -> Void)?
+    /// A quicklink's page was opened, or its address copied
+    /// (`ImportCenter.used`).
+    var onQuicklinkUsed: ((UUID) -> Void)?
     /// The launcher is up, after its first frame (Type in English while
     /// open switches the input source then), and it closed.
     var onOpened: (() -> Void)?
@@ -887,7 +890,9 @@ final class LauncherController: NSObject {
             if isVisible { hide() }
             // Out of the event tap: opening may ask the browser for its tabs.
             DispatchQueue.main.async { [weak self] in
-                if let url = link.address(for: "") { self?.onOpenURL?(url) }
+                guard let url = link.address(for: "") else { return }
+                self?.onQuicklinkUsed?(link.id)
+                self?.onOpenURL?(url)
             }
             return
         }
@@ -3876,7 +3881,10 @@ final class LauncherController: NSObject {
             }
             learn(query, picked)
             hide()
-            if let url = link.address(for: wanted) { onOpenURL?(url) }
+            if let url = link.address(for: wanted) {
+                onQuicklinkUsed?(link.id)
+                onOpenURL?(url)
+            }
             return
         }
         if case .startTimer(let request) = picked {

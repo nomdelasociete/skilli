@@ -25,6 +25,8 @@ final class SnippetExpander {
     /// Self-test hooks: snippets typed so far, and one being typed now.
     private(set) var expansions = 0
     var isExpanding: Bool { expanding }
+    /// A snippet was typed or copied, whoever asked (`ImportCenter.used`).
+    var onUse: ((String) -> Void)?
 
     init(library: SnippetLibrary, selection: SelectionService, preferences: Preferences) {
         self.library = library
@@ -138,12 +140,14 @@ final class SnippetExpander {
 
     /// The snippet's text with its variables, for ⌘↩ in the launcher.
     func text(of snippet: Snippet) -> String {
-        snippet.expanded(values(for: snippet)).text
+        onUse?(snippet.id)
+        return snippet.expanded(values(for: snippet)).text
     }
 
     private func type(_ snippet: Snippet, then delimiter: String = "", pressingReturn: Bool = false) async {
         let (text, back) = snippet.expanded(values(for: snippet))
         guard !text.isEmpty else { return }
+        onUse?(snippet.id)
         await selection.replace(with: text + delimiter)
         // The ↩ held back, as the user pressed it: after the snippet (a
         // chat sends it, an editor starts a line).
