@@ -119,22 +119,11 @@ final class ClipboardStore: @unchecked Sendable {
     /// previews still use `folder`, so tests supply a temporary directory.
     init(folder: URL, inMemory: Bool = false, provider: (any ClipboardKeyProvider)? = nil) throws {
         self.folder = folder
-        var cipher: ClipboardEncryption?
-        if ClipboardArchive.protected(folder) {
-            guard let provider else { throw ClipboardProtectionError.keyMissing }
-            cipher = try ClipboardEncryption(provider: provider)
-            guard !FileManager.default.fileExists(atPath: folder.appendingPathComponent("history.sqlite").path),
-                  FileManager.default.fileExists(atPath: folder.appendingPathComponent("history.sqlite.enc").path)
-            else { throw ClipboardProtectionError.incomplete }
-        }
-        writer = cipher == nil ? nil : DispatchQueue(label: "skil.li.clipboard.save", qos: .utility)
-        files = try ClipboardArchive(folder: folder, cipher: cipher)
-        // Recheck after taking the directory lock in case another instance
-        // switched modes while Keychain was answering.
-        guard encrypted == ClipboardArchive.protected(folder) else { throw ClipboardProtectionError.incomplete }
+        files = try ClipboardArchive(opening: folder, provider: provider)
+        writer = files.encrypted ? DispatchQueue(label: "skil.li.clipboard.save", qos: .utility) : nil
         let path = encrypted || inMemory ? ":memory:" : files.url(ClipboardArchive.database, .database).path
         guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
-            throw StoreError.sqlite("cannot open")
+            throw StoreError.sqlite(db.map { String(cString: sqlite3_errmsg($0)) } ?? "cannot open")
         }
         if encrypted {
             try hydrate(files.read(ClipboardArchive.database, .database))
@@ -290,6 +279,11 @@ final class ClipboardStore: @unchecked Sendable {
         guard sqlite3_deserialize(db, "main", buffer, size, size,
                                   UInt32(SQLITE_DESERIALIZE_FREEONCLOSE | SQLITE_DESERIALIZE_RESIZEABLE)) == SQLITE_OK
         else { throw ClipboardProtectionError.incomplete }
+        // The deserialize VFS defaults to a 1 GiB ceiling. Raising the
+        // ceiling allocates nothing and allows a large existing history to grow.
+        var limit = Int64.max
+        guard sqlite3_file_control(db, "main", SQLITE_FCNTL_SIZE_LIMIT, &limit) == SQLITE_OK, limit > size
+        else { throw StoreError.sqlite("cannot increase the in-memory history size limit") }
     }
 
     private func snapshot() throws -> Data {
@@ -778,12 +772,10 @@ final class ClipboardStore: @unchecked Sendable {
         defer { lock.unlock() }
         cleared += 1
         try run("DELETE FROM items", [])
+        try files.clearMedia()
         try execute("INSERT INTO items_fts (items_fts) VALUES ('rebuild');")
         if findsInsideWords { try execute("INSERT INTO items_sub (items_sub) VALUES ('rebuild');") }
         try execute("VACUUM;")
-        for kind in [ClipboardArchive.Kind.image, .preview] {
-            for name in try files.names(kind) { files.remove(name, kind) }
-        }
     }
 
     /// The copies of before `value` was kept: what each is, read once, a

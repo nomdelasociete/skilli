@@ -7,7 +7,7 @@ public protocol ClipboardKeyProvider: Sendable {
 }
 
 public enum ClipboardProtectionError: LocalizedError {
-    case keyMissing, keyUnavailable, authentication, incomplete, closed, busy
+    case keyMissing, keyUnavailable, authentication, incomplete, closed, busy, conflict, damagedMedia
 
     public var errorDescription: String? {
         switch self {
@@ -15,6 +15,8 @@ public enum ClipboardProtectionError: LocalizedError {
         case .keyUnavailable: "Unlock your login keychain and allow access to the clipboard key, then retry."
         case .authentication: "The key or a history file has changed. Check the original key and files before retrying."
         case .incomplete: "The clipboard files are incomplete. Check your backup before retrying."
+        case .conflict: "A readable history.sqlite sits beside history.sqlite.enc. Move history.sqlite and its sidecars to a safe location, then retry."
+        case .damagedMedia: "A picture or link preview is damaged. Restore it from a backup or delete the affected copy before converting."
         case .busy: "Another copy of skil.li has this history open. Close it and retry."
         case .closed: "The clipboard history is closed."
         }
@@ -35,6 +37,10 @@ public struct ClipboardEncryption: Sendable {
     public init(provider: any ClipboardKeyProvider, createIfMissing: Bool = false) throws {
         key = try provider.key(createIfMissing: createIfMissing)
         guard key.bitCount == 256 else { throw ClipboardProtectionError.keyUnavailable }
+        // Verify that the key we will need on the next launch was stored.
+        if createIfMissing, try provider.key(createIfMissing: false) != key {
+            throw ClipboardProtectionError.keyUnavailable
+        }
     }
 
     public func seal(_ data: Data, kind: Kind, basename: String) throws -> Data {

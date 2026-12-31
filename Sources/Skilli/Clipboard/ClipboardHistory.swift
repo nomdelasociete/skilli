@@ -50,7 +50,10 @@ final class ClipboardHistory {
     }
 
     private(set) var store: ClipboardStore?
-    private(set) var changingStorage = false
+    private(set) var storageChange: Task<Void, Never>?
+    var changingStorage: Bool { storageChange != nil }
+    private(set) var storageNotice: String?
+    private(set) var readableCopyRemains = false
     private(set) var storageError: String?
     private(set) var encrypted = false
     @ObservationIgnored var onStorageChange: (() -> Void)?
@@ -94,7 +97,7 @@ final class ClipboardHistory {
             do {
                 store = try ClipboardStore(folder: folder, provider: provider)
                 connectLinks()
-            } catch { storageError = error.localizedDescription }
+            } catch { reportStorageFailure(error, folder: folder) }
         }
     }
 
@@ -104,8 +107,14 @@ final class ClipboardHistory {
         onStorageChange?()
     }
 
+    private func reportStorageFailure(_ error: Error, folder: URL) {
+        readableCopyRemains = ClipboardArchive.hasReadableCopy(folder)
+        storageError = (readableCopyRemains ? "A readable copy of your history remains on disk. " : "") + error.localizedDescription
+    }
+
     var protectionStatus: String {
         if changingStorage { return "Opening or converting clipboard history…" }
+        if readableCopyRemains { return "History is locked. A readable copy remains on disk. Retry in Settings → Clipboard." }
         if storageError != nil { return "Clipboard history is locked. Retry in Settings → Clipboard." }
         return encrypted ? "Clipboard history is encrypted on this Mac." : "Clipboard history is saved without encryption on this Mac."
     }
@@ -116,20 +125,29 @@ final class ClipboardHistory {
         guard let folder = storageFolder, let provider, !changingStorage else { return }
         let previous = storeForQuit
         guard !convert || (previous != nil && storageError == nil) else { return }
-        changingStorage = true
         storageError = nil
+        storageNotice = nil
+        readableCopyRemains = false
         stop()
         pausedStore = previous
         store = nil
         connectLinks()
         ClipboardDragExports.removeAll()
-        Task {
+        storageChange = Task {
             do {
-                let opened = try await Task.detached(priority: .userInitiated) {
-                    if convert { try previous?.convert(using: provider) }
-                    else { try previous?.close() }
-                    return try ClipboardStore(folder: folder, provider: provider)
+                let (opened, notice) = try await Task.detached(priority: .userInitiated) {
+                    var notice: String?
+                    if convert {
+                        do { try previous?.convert(using: provider) }
+                        catch ClipboardProtectionError.damagedMedia {
+                            // The swap never happened. Reopen the original so
+                            // the affected item can be deleted or restored.
+                            notice = ClipboardProtectionError.damagedMedia.localizedDescription
+                        }
+                    } else { try previous?.close() }
+                    return (try ClipboardStore(folder: folder, provider: provider), notice)
                 }.value
+                storageNotice = notice
                 pausedStore = nil
                 store = opened
                 encrypted = opened.encrypted
@@ -139,9 +157,9 @@ final class ClipboardHistory {
             } catch {
                 if previous?.isClosed == true { pausedStore = nil }
                 encrypted = ClipboardArchive.protected(folder)
-                storageError = error.localizedDescription
+                reportStorageFailure(error, folder: folder)
             }
-            changingStorage = false
+            storageChange = nil
             revision += 1
         }
     }
@@ -428,8 +446,14 @@ final class ClipboardHistory {
     }
 
     func clear() {
-        try? store?.clear()
-        links?.forgetAll()
+        guard let store else { return }
+        do {
+            try store.clear()
+            storageNotice = nil
+        } catch {
+            storageNotice = "Could not clear the entire history. \(error.localizedDescription) Try Clear History again."
+        }
+        connectLinks()
         ClipboardDragExports.removeAll()
         revision += 1
     }

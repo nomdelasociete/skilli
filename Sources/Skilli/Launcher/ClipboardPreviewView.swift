@@ -416,6 +416,10 @@ final class ClipboardPreviewView: NSView {
                 guard let self, self.token == token, !Task.isCancelled else { return }
                 if record != nil { self.applyLink(id, url: url, record: record) }
             }
+            if links.files.damagedPreview(id) {
+                self?.update("Link", "Damaged preview · ⌘⌫ forgets this copy")
+                return
+            }
             guard LinkPreviewCache.needsFetch(record, for: url, now: .now) else { return }
             try? await Task.sleep(for: .milliseconds(160))
             guard let current = self, current.token == token, !Task.isCancelled else { return }
@@ -443,6 +447,9 @@ final class ClipboardPreviewView: NSView {
             guard let self else { return }
             for (key, image) in decoded { self.pictures[key] = image }
             guard self.token == token else { return }
+            if links.files.damagedPreview(id) {
+                self.update("Link", "Damaged preview · ⌘⌫ forgets this copy")
+            }
             self.linkCard.show(url: url, preview: record.outcome == .found ? record.preview : nil,
                                picture: record.image.flatMap { self.pictures[$0 + stamp] },
                                icon: record.icon.flatMap { self.pictures[$0 + stamp] })
@@ -498,6 +505,9 @@ final class ClipboardPreviewView: NSView {
             guard let self else { return }
             if let picture { self.pictures[key] = picture }
             guard self.token == token else { return }
+            if picture == nil, file.files.isDamaged(file.name, .image) {
+                self.update("Content", "Damaged image · ⌘⌫ forgets this copy")
+            }
             self.update("File size", bytes.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? "Unknown")
             if let picture {
                 self.imageView.image = picture

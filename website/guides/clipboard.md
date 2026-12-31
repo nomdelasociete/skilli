@@ -75,9 +75,15 @@ their own protection. Settings → Privacy shows whether encryption is on.
 
 If the history locks, unlock your keychain and click **Retry** in
 Settings → Clipboard. If the key is missing, you need the original key.
-If a file has changed, restore it from a matching backup. Turning
-encryption off requires the key, writes readable files again and keeps
-the key for older encrypted copies.
+If the database has changed, restore it from a matching backup. After an
+interrupted conversion, Clipboard and Privacy warn you if a readable
+copy remains on disk. Unlock and retry so skil.li can check the encrypted
+history and finish removing the readable copy.
+
+A damaged picture or link preview affects only that copy. Restore the
+file from a matching backup or select the copy and press **⌘⌫** to
+forget it. Turning encryption off requires the key, writes readable files
+again and keeps the key for older encrypted copies.
 
 ## Snippets
 

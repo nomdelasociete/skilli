@@ -145,7 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// the benchmark none.
     private lazy var clipboard: ClipboardHistory = {
         let folder: URL? = switch mode {
-        case .normal: ClipboardStore.defaultFolder
+        case .normal: ClipboardKeychain.folder
         case .selftest: FileManager.default.temporaryDirectory.appendingPathComponent("skilli-selftest-\(getpid())/clipboard", isDirectory: true)
         case .benchmark: nil
         }
@@ -1530,6 +1530,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let relaunch = mode == .normal && Relaunch.quitBySystemSettings()
+        if mode == .normal, let change = clipboard.storageChange {
+            // Let the conversion finish opening its replacement and removing
+            // the old copy before flushing and answering the original Quit.
+            Task {
+                await change.value
+                sender.reply(toApplicationShouldTerminate: finishQuit(relaunch: relaunch) == .terminateNow)
+            }
+            return .terminateLater
+        }
+        return finishQuit(relaunch: relaunch)
+    }
+
+    private func finishQuit(relaunch: Bool) -> NSApplication.TerminateReply {
         if mode == .normal, let store = clipboard.storeForQuit, store.encrypted {
             do { try store.close() }
             catch {
@@ -1543,7 +1557,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // System Settings quits skil.li so a permission takes effect, and on
         // macOS 26 does not open it again: skil.li does, once it has quit.
-        if mode == .normal, Relaunch.quitBySystemSettings() { Relaunch.afterExit() }
+        if relaunch { Relaunch.afterExit() }
         // A recording on is closed first, its files whole (about a second,
         // before answering); its transcript waits for the next launch.
         // Nothing asked.

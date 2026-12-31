@@ -119,6 +119,10 @@ struct ClipboardPane: View {
                         .monospacedDigit()
                 }
                 .settingAnchor("section.clearHistory")
+                if let notice = context.clipboard.storageNotice {
+                    Label(notice, systemImage: "exclamationmark.triangle")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             } footer: {
                 Text(preferences.clipboardRetention == .unlimited
                      ? "Everything stays until you clear it."

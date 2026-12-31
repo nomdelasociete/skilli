@@ -6,12 +6,17 @@ import SkilliCore
 /// Separate from the accounts whose keys can be replaced in Settings.
 /// Never update or delete an existing key, even when encryption is off.
 struct ClipboardKeychain: ClipboardKeyProvider {
+    // A daily build adds SKILLI_TRACE to Release and shares its history.
+    #if DEBUG || SKILLI_SELFTEST
+    static let folder = ClipboardStore.defaultFolder.deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("skil.li-Development/Clipboard", isDirectory: true)
+    private let service = "com.nomdelasociete.Skilli.Clipboard.development"
+    #else
+    static let folder = ClipboardStore.defaultFolder
+    private let service = "com.nomdelasociete.Skilli.Clipboard"
+    #endif
+
     func key(createIfMissing: Bool) throws -> SymmetricKey {
-        #if DEBUG || SKILLI_SELFTEST || SKILLI_TRACE
-        let service = "com.nomdelasociete.Skilli.Clipboard.development"
-        #else
-        let service = "com.nomdelasociete.Skilli.Clipboard"
-        #endif
         var item: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

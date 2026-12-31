@@ -215,18 +215,161 @@ final class ClipboardEncryptionTests: XCTestCase {
         XCTAssertEqual(try open().search("pending").count, 1)
     }
 
-    func testMediaAuthenticationFailureStopsWritesAndConversion() throws {
+    private var stage: URL { root.appendingPathComponent(".Clipboard-conversion") }
+
+    func testClearRemovesAllMediaIncludingUnexpectedEntries() throws {
+        try seeded().convert(using: key)
+        let store = try open()
+        for directory in [store.imagesFolder, store.previewsFolder] {
+            for name in [".DS_Store", "unrecognized"] {
+                try Data("stray".utf8).write(to: directory.appendingPathComponent(name))
+            }
+            try FileManager.default.createDirectory(at: directory.appendingPathComponent("extra"), withIntermediateDirectories: false)
+        }
+        try store.clear()
+        for directory in [store.imagesFolder, store.previewsFolder] {
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [])
+        }
+        try store.close()
+        XCTAssertEqual(try open().count, 0)
+    }
+
+    func testLatePreviewCannotRecreateFilesAfterClear() throws {
+        try seeded().convert(using: key)
+        let store = try open()
+        let old = store.files.previewWriter()
+        try store.clear()
+        XCTAssertThrowsError(try old.write(preview, "2.json"))
+        XCTAssertEqual(try store.files.names(.preview), [])
+        try store.files.previewWriter().write(preview, "2.json")
+        XCTAssertEqual(try store.files.read("2.json", .preview), preview)
+    }
+
+    func testFinderMetadataDoesNotBlockSweepOrConversion() throws {
+        var store = try seeded()
+        for _ in 0..<2 {
+            for directory in [store.imagesFolder, store.previewsFolder] {
+                try Data().write(to: directory.appendingPathComponent(".DS_Store"))
+            }
+            try store.files.write(preview, "99.json", .preview)
+            store.sweepPreviews()
+            XCTAssertFalse(FileManager.default.fileExists(atPath: store.files.url("99.json", .preview).path))
+            try store.convert(using: key)
+            store = try open()
+            try check(store)
+        }
+        XCTAssertFalse(store.encrypted)
+    }
+
+    func testDamagedPreviewCannotBeOverwrittenButHistoryRemainsUsable() throws {
         try seeded().convert(using: key)
         let store = try open()
         let url = store.files.url("2.json", .preview)
         let damaged = Data("invalid".utf8)
         try damaged.write(to: url)
         XCTAssertThrowsError(try store.files.read("2.json", .preview))
-        XCTAssertNotNil(store.problem)
+        XCTAssertTrue(store.files.damagedPreview(2))
+        XCTAssertNil(store.problem)
         XCTAssertThrowsError(try store.files.write(preview, "2.json", .preview))
-        XCTAssertThrowsError(try store.clear())
-        XCTAssertThrowsError(try store.convert(using: key))
+        try store.files.write(preview, "1.json", .preview)
         XCTAssertEqual(try Data(contentsOf: url), damaged)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: database.path))
+        XCTAssertThrowsError(try store.convert(using: key)) { error in
+            guard case ClipboardProtectionError.damagedMedia = error else { return XCTFail("Expected damaged media") }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stage.path))
+        XCTAssertEqual(try Data(contentsOf: url), damaged)
+        let reopened = try open()
+        XCTAssertThrowsError(try reopened.files.read("2.json", .preview))
+        try reopened.clear()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        try reopened.close()
+        XCTAssertEqual(try open().count, 0)
+    }
+
+    func testDamagedPictureDoesNotBlockPendingDatabaseSaveOrDeletion() throws {
+        try seeded().convert(using: key)
+        let store = try open()
+        let item = try XCTUnwrap(store.pinned().first)
+        let name = try XCTUnwrap(item.image)
+        let file = store.files.url(name, .image)
+        let damaged = Data("damaged picture".utf8)
+        try damaged.write(to: file)
+        try store.add(.init(kind: .text, text: "pending", hash: "pending"))
+        XCTAssertNil(store.imageData(item))
+        XCTAssertTrue(store.files.isDamaged(name, .image))
+        XCTAssertNil(store.problem)
+        try store.setPinned(true, for: 1)
+        try store.close()
+        XCTAssertEqual(try Data(contentsOf: file), damaged)
+        let reopened = try open()
+        XCTAssertEqual(reopened.search("pending").count, 1)
+        XCTAssertEqual(reopened.pinned().count, 2)
+        XCTAssertNil(reopened.imageData(item))
+        XCTAssertNotNil(try reopened.forget(item.id))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        try reopened.close()
+        XCTAssertEqual(try open().count, 2)
+    }
+
+    func testLockedAfterInterruptedDisableDiscardsReadableScratchBeforeKeyLookup() throws {
+        struct Interrupted: Error {}
+        try seeded().convert(using: key)
+        let store = try open()
+        let bytes = try Data(contentsOf: database)
+        XCTAssertThrowsError(try store.convert(using: key) { swapped in
+            if !swapped { throw Interrupted() }
+        })
+        XCTAssertTrue(ClipboardArchive.hasReadableCopy(folder))
+        XCTAssertThrowsError(try ClipboardStore(folder: folder, provider: Key(locked: true))) { error in
+            guard case ClipboardProtectionError.keyUnavailable = error else { return XCTFail("Expected locked key") }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stage.path))
+        XCTAssertFalse(ClipboardArchive.hasReadableCopy(folder))
+        XCTAssertEqual(try Data(contentsOf: database), bytes)
+        try check(open())
+    }
+
+    func testLockedAfterEnablingSwapKeepsAndReportsSourceUntilDatabaseOpens() throws {
+        struct Interrupted: Error {}
+        XCTAssertThrowsError(try seeded().convert(using: key) { swapped in
+            if swapped { throw Interrupted() }
+        })
+        let original = stage.appendingPathComponent("history.sqlite")
+        let bytes = try Data(contentsOf: original)
+        for unavailable in [Key(locked: true), Key(value: nil), Key()] {
+            XCTAssertThrowsError(try ClipboardStore(folder: folder, provider: unavailable))
+            XCTAssertTrue(ClipboardArchive.hasReadableCopy(folder))
+            XCTAssertEqual(try Data(contentsOf: original), bytes)
+        }
+        try check(open())
+        XCTAssertFalse(ClipboardArchive.hasReadableCopy(folder))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stage.path))
+    }
+
+    func testConflictingPlaintextIsNamedAndBothDatabasesSurvive() throws {
+        try seeded().convert(using: key)
+        try open().close()
+        let bytes = try Data(contentsOf: database)
+        let conflict = folder.appendingPathComponent("history.sqlite")
+        try image.write(to: conflict)
+        XCTAssertThrowsError(try open()) { error in
+            XCTAssertTrue(error.localizedDescription.contains("history.sqlite "))
+            XCTAssertTrue(error.localizedDescription.contains("history.sqlite.enc"))
+        }
+        XCTAssertTrue(ClipboardArchive.hasReadableCopy(folder))
+        XCTAssertEqual(try Data(contentsOf: conflict), image)
+        XCTAssertEqual(try Data(contentsOf: database), bytes)
+    }
+
+    func testUnrecoverableNewKeyNeverStartsConversion() throws {
+        struct DifferentKey: ClipboardKeyProvider {
+            func key(createIfMissing: Bool) throws -> SymmetricKey { SymmetricKey(size: .bits256) }
+        }
+        let store = try seeded()
+        XCTAssertThrowsError(try store.convert(using: Key(value: nil)))
+        XCTAssertThrowsError(try store.convert(using: DifferentKey()))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stage.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: database.path))
+        try check(store)
     }
 }

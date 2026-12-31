@@ -14,11 +14,25 @@ final class ClipboardArchive: @unchecked Sendable {
     private let gate = NSLock()
     private var retired = false
     private var failure: ClipboardProtectionError?
+    private var damaged: Set<URL> = []
+    private var generation = 0
     private let manager = FileManager.default
-    private var stage: URL {
+    private static func stage(for folder: URL) -> URL {
         folder.deletingLastPathComponent().appendingPathComponent(".\(folder.lastPathComponent)-conversion", isDirectory: true)
     }
+    private var stage: URL { Self.stage(for: folder) }
     private var marker: URL { folder.appendingPathComponent(".conversion") }
+    private enum Role: String { case source, scratch }
+
+    /// The original folder moves to the staging path at the swap. It
+    /// stays there until the replacement database has actually opened.
+    static func hasReadableCopy(_ folder: URL) -> Bool {
+        guard protected(folder) else { return false }
+        let stage = stage(for: folder)
+        return FileManager.default.fileExists(atPath: folder.appendingPathComponent(database).path)
+            || (FileManager.default.fileExists(atPath: stage.path) && !protected(stage))
+    }
+
     static let database = "history.sqlite"
 
     static func protected(_ folder: URL) -> Bool {
@@ -27,14 +41,54 @@ final class ClipboardArchive: @unchecked Sendable {
         }
     }
 
-    init(folder: URL, cipher: ClipboardEncryption?) throws {
-        self.folder = folder
-        self.cipher = cipher
-        try manager.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    private static func acquire(_ folder: URL) throws -> FileHandle {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let descriptor = open(folder.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
         guard descriptor >= 0 else { throw POSIXError(.EACCES) }
-        lease = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        let lease = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { throw ClipboardProtectionError.busy }
+        return lease
+    }
+
+    private static func role(in folder: URL) throws -> Role? {
+        let marker = folder.appendingPathComponent(".conversion")
+        guard FileManager.default.fileExists(atPath: marker.path) else { return nil }
+        guard let role = Role(rawValue: try String(contentsOf: marker, encoding: .utf8))
+        else { throw ClipboardProtectionError.incomplete }
+        return role
+    }
+
+    convenience init(opening folder: URL, provider: (any ClipboardKeyProvider)?) throws {
+        let lease = try Self.acquire(folder)
+        let manager = FileManager.default
+        let marker = folder.appendingPathComponent(".conversion")
+        let stage = Self.stage(for: folder)
+        // Before the swap the scratch copy is expendable. Remove it even
+        // when Keychain is locked, especially while turning encryption off.
+        let role = try Self.role(in: folder)
+        if manager.fileExists(atPath: stage.path) {
+            // The stage marker can be absent while the empty scratch
+            // folder is being made or the old folder is being removed.
+            guard let role, try Self.role(in: stage) != role else { throw ClipboardProtectionError.incomplete }
+            if role == .source { try manager.removeItem(at: stage) }
+        }
+        if role == .source { try manager.removeItem(at: marker) }
+        var cipher: ClipboardEncryption?
+        if Self.protected(folder) {
+            guard !manager.fileExists(atPath: folder.appendingPathComponent(Self.database).path)
+            else { throw ClipboardProtectionError.conflict }
+            guard manager.fileExists(atPath: folder.appendingPathComponent("history.sqlite.enc").path)
+            else { throw ClipboardProtectionError.incomplete }
+            guard let provider else { throw ClipboardProtectionError.keyMissing }
+            cipher = try ClipboardEncryption(provider: provider)
+        }
+        try self.init(folder: folder, cipher: cipher, lease: lease)
+    }
+
+    private init(folder: URL, cipher: ClipboardEncryption?, lease: FileHandle) throws {
+        self.folder = folder
+        self.cipher = cipher
+        self.lease = lease
         try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
         for directory in ["images", "previews"] {
             try manager.createDirectory(at: folder.appendingPathComponent(directory), withIntermediateDirectories: true)
@@ -42,6 +96,14 @@ final class ClipboardArchive: @unchecked Sendable {
     }
 
     var problem: ClipboardProtectionError? { gate.withLock { failure } }
+
+    func isDamaged(_ name: String, _ kind: Kind) -> Bool {
+        encrypted && gate.withLock { damaged.contains(url(name, kind)) }
+    }
+
+    func damagedPreview(_ id: Int64) -> Bool {
+        LinkPreviewCache.files(of: id).contains { isDamaged($0, .preview) }
+    }
 
     func retire() {
         gate.withLock { retired = true }
@@ -76,20 +138,41 @@ final class ClipboardArchive: @unchecked Sendable {
     func read(_ name: String, _ kind: Kind) throws -> Data {
         try gate.withLock {
             try check()
-            do { return try load(name, kind) }
-            catch let error as ClipboardProtectionError {
-                failure = error
+            do {
+                let bytes = try load(name, kind)
+                if encrypted { damaged.remove(url(name, kind)) }
+                return bytes
+            } catch let error as ClipboardProtectionError {
+                if kind == .database { failure = error }
+                else { damaged.insert(url(name, kind)) }
                 throw error
             }
         }
     }
 
-    func write(_ data: Data, _ name: String, _ kind: Kind) throws {
+    /// A preview request can finish after Clear History. Check its
+    /// generation under the same lock as the write and the clear.
+    struct PreviewWriter: Sendable {
+        fileprivate let archive: ClipboardArchive
+        fileprivate let generation: Int
+
+        func write(_ data: Data, _ name: String) throws {
+            try archive.write(data, name, .preview, generation: generation)
+        }
+    }
+
+    func previewWriter() -> PreviewWriter {
+        gate.withLock { PreviewWriter(archive: self, generation: generation) }
+    }
+
+    func write(_ data: Data, _ name: String, _ kind: Kind, generation: Int? = nil) throws {
         guard !name.contains("/"), name != ".", name != ".." else { throw ClipboardProtectionError.incomplete }
         let file = url(name, kind)
         let bytes = try cipher?.seal(data, kind: kind, basename: file.lastPathComponent) ?? data
         try gate.withLock {
             try check()
+            if let generation, generation != self.generation { throw ClipboardProtectionError.closed }
+            if encrypted && damaged.contains(file) { throw ClipboardProtectionError.damagedMedia }
             if kind == .database && encrypted {
                 let pending = file.appendingPathExtension("tmp")
                 try bytes.write(to: pending, options: .atomic)
@@ -103,13 +186,42 @@ final class ClipboardArchive: @unchecked Sendable {
     func remove(_ name: String, _ kind: Kind) {
         gate.withLock {
             guard !retired, failure == nil, !name.contains("/"), name != ".", name != ".." else { return }
-            try? manager.removeItem(at: url(name, kind))
+            let file = url(name, kind)
+            if (try? manager.removeItem(at: file)) != nil { damaged.remove(file) }
+        }
+    }
+
+    /// Clear is deliberately independent of the media naming convention.
+    /// Attempt all removals even if one of them fails, then report it.
+    func clearMedia() throws {
+        try gate.withLock {
+            try check()
+            generation += 1
+            var firstError: Error?
+            for directory in ["images", "previews"] {
+                do {
+                    let root = folder.appendingPathComponent(directory)
+                    guard try root.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false
+                    else { throw ClipboardProtectionError.incomplete }
+                    for entry in try manager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
+                        do {
+                            try manager.removeItem(at: entry)
+                            damaged.remove(entry)
+                        } catch { firstError = firstError ?? error }
+                    }
+                } catch { firstError = firstError ?? error }
+            }
+            if let firstError { throw firstError }
+            damaged.removeAll()
         }
     }
 
     func names(_ kind: Kind) throws -> [String] {
         let directory = url("file", kind).deletingLastPathComponent()
-        return try manager.contentsOfDirectory(atPath: directory.path).map { name in
+        let files = try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey])
+        return try files.compactMap { file in
+            let name = file.lastPathComponent
+            guard !name.hasPrefix("."), try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { return nil }
             guard name.hasSuffix(".enc") == encrypted else { throw ClipboardProtectionError.incomplete }
             return encrypted ? String(name.dropLast(4)) : name
         }
@@ -137,14 +249,14 @@ final class ClipboardArchive: @unchecked Sendable {
         guard try Set(manager.contentsOfDirectory(atPath: folder.path)).isSubset(of: known) else {
             throw ClipboardProtectionError.incomplete
         }
-        try Data().write(to: marker)
+        try Data(Role.source.rawValue.utf8).write(to: marker, options: .atomic)
         // A real I/O or authentication failure rolls the scratch copy
         // back immediately. A simulated process exit leaves it for recover().
         var interrupted = false
         defer { if !interrupted { try? recover() } }
-        let next = try ClipboardArchive(folder: stage, cipher: target)
+        let next = try ClipboardArchive(folder: stage, cipher: target, lease: Self.acquire(stage))
         defer { next.release() }
-        try Data().write(to: next.marker)
+        try Data(Role.scratch.rawValue.utf8).write(to: next.marker, options: .atomic)
         if next.encrypted { try Data().write(to: stage.appendingPathComponent(".encrypted")) }
         func copy(_ data: Data, _ name: String, _ kind: Kind) throws {
             try next.write(data, name, kind)
@@ -157,9 +269,10 @@ final class ClipboardArchive: @unchecked Sendable {
         for kind in [Kind.image, .preview] {
             for name in try names(kind) {
                 try autoreleasepool {
-                    guard try url(name, kind).resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
-                    else { throw ClipboardProtectionError.incomplete }
-                    try copy(load(name, kind), name, kind)
+                    let data: Data
+                    do { data = try load(name, kind) }
+                    catch ClipboardProtectionError.authentication { throw ClipboardProtectionError.damagedMedia }
+                    try copy(data, name, kind)
                 }
             }
         }
@@ -167,6 +280,7 @@ final class ClipboardArchive: @unchecked Sendable {
         else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         interrupted = true
         try checkpoint(true)
-        try recover()
+        // The next live store removes the source only after opening the
+        // swapped database, including on an uninterrupted conversion.
     }
 }
