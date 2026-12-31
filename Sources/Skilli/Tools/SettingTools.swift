@@ -1003,6 +1003,7 @@ final class SettingTools {
         bindings["trustedLinks"] = Binding(get: { [unowned self] in .list(self.toolSettings.linkTrust.byTitle.map(\.shown)) })
 
         // Clipboard
+        bindings["clipboardEncryption"] = Binding(get: { [unowned self] in .bool(self.clipboard?.encrypted == true) })
         bindings["clipboardHistory"] = toggle(\.clipboardHistory)
         bindings["clipboardRetention"] = Binding(get: { [unowned self] in .text(self.preferences.clipboardRetention.rawValue) },
                                                  set: { [unowned self] value in

@@ -74,6 +74,18 @@ struct ClipboardPane: View {
                 Text("Type to search, even words inside images. ↩ pastes in the app you are in, ⇧↩ pastes plain text, ⌘↩ only copies, ⌘⌫ forgets.")
             }
 
+            if context.clipboard.changingStorage {
+                Section { ProgressView(context.clipboard.protectionStatus) }
+            } else if let reason = context.clipboard.storageError {
+                Section {
+                    LabeledContent {
+                        Button("Retry") { context.clipboard.changeStorage() }
+                    } label: {
+                        LabelDetail("Clipboard history locked", reason)
+                    }
+                }
+            }
+
             Section {
                 Picker("Keep copies for", selection: keep) {
                     Text("1 day").tag(Keep.day)
@@ -100,6 +112,7 @@ struct ClipboardPane: View {
                 }
                 LabeledContent {
                     Button("Clear History…", role: .destructive) { confirmClear = true }
+                        .disabled(context.clipboard.store == nil || context.clipboard.storageError != nil)
                 } label: {
                     Text(summary)
                         .foregroundStyle(.secondary)
@@ -119,10 +132,18 @@ struct ClipboardPane: View {
                 }
             }
 
-            AdvancedSection(summary: "Search by meaning, link previews, words and kinds of images, keys and apps never kept",
+            AdvancedSection(summary: "Encryption, search by meaning, link previews, words and kinds of images, keys and apps never kept",
                             footer: "Passwords that password managers mark as secret are never kept, whatever the app.",
-                            anchors: ["clipboardMeaningSearch", "clipboardLinkPreviews", "clipboardOCR", "imageTagsClipboard", "imageTagsFolder",
+                            anchors: ["clipboardEncryption", "clipboardMeaningSearch", "clipboardLinkPreviews", "clipboardOCR", "imageTagsClipboard", "imageTagsFolder",
                                       "clipboardSkipSecrets", "clipboardExcludedApps"]) {
+                Toggle(isOn: Binding(get: { context.clipboard.encrypted }, set: { value in
+                    if value != context.clipboard.encrypted { context.clipboard.changeStorage(convert: true) }
+                })) {
+                    LabelDetail("Encrypt clipboard history",
+                                "Protect copies, pictures and link previews with a key in this Mac’s Keychain. Losing the key makes them unreadable. Turning this off saves them in plain text.")
+                }
+                .disabled(context.clipboard.store == nil || context.clipboard.storageError != nil || context.clipboard.changingStorage)
+                .settingAnchor("clipboardEncryption")
                 Toggle(isOn: $preferences.clipboardMeaningSearch) {
                     LabelDetail("Search by meaning with ⇥", "Type what you remember (“the electricity bill from yesterday”), then ⇥.")
                 }

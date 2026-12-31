@@ -41,7 +41,7 @@ final class ClipboardPreviewView: NSView {
 
     private var item: ClipboardStore.Item?
     private var sameAsShown = false
-    private var imageURL: URL?
+    private var storedPicture: ClipboardPicture?
     /// Bumped by each `show`: what comes back late for another copy is dropped.
     private var token = 0
     private var linkTask: Task<Void, Never>?
@@ -146,7 +146,7 @@ final class ClipboardPreviewView: NSView {
         addSubview(ocrText)
 
         addSubview(information)
-        show(nil, imageURL: nil)
+        show(nil, storedPicture: nil)
     }
 
     private var warmed = false
@@ -219,7 +219,7 @@ final class ClipboardPreviewView: NSView {
     // MARK: - Showing
 
     /// Shows `item`, or a quiet tile when there is none.
-    func show(_ item: ClipboardStore.Item?, imageURL: URL?) {
+    func show(_ item: ClipboardStore.Item?, storedPicture: ClipboardPicture?) {
         let start = ContinuousClock.now
         laps = Laps()
         defer {
@@ -239,7 +239,7 @@ final class ClipboardPreviewView: NSView {
             text.stop()
         }
         self.item = item
-        self.imageURL = imageURL
+        self.storedPicture = storedPicture
         hasPicture = false
         shownReading = ""
         shownTextInImage = ""
@@ -276,7 +276,7 @@ final class ClipboardPreviewView: NSView {
     /// The history closed: nothing shown, its decoded pictures let go
     /// (the launcher's memory budget).
     func release() {
-        show(nil, imageURL: nil)
+        show(nil, storedPicture: nil)
         pictures = PictureCache()
     }
 
@@ -387,7 +387,7 @@ final class ClipboardPreviewView: NSView {
         // Opened again later, the whole text goes to its first found
         // word again, wherever it was left.
         lastMarked = nil
-        show(item, imageURL: imageURL)
+        show(item, storedPicture: storedPicture)
     }
 
     /// The text read in an image copy (or in a picture copied as its
@@ -433,11 +433,11 @@ final class ClipboardPreviewView: NSView {
         guard let record, let links, picture == nil && record.image != nil || icon == nil && record.icon != nil else { return }
         let token = self.token
         let stamp = "@\(record.fetched.timeIntervalSince1970)"
-        let files = [record.image, record.icon].compactMap(\.self).map { ($0 + stamp, links.fileURL($0)) }
+        let files = [record.image, record.icon].compactMap(\.self).map { ($0 + stamp, ClipboardPicture(files: links.files, name: $0, kind: .preview)) }
         Task { [weak self] in
             var decoded: [(String, NSImage)] = []
-            for (key, url) in files {
-                guard let url, let image = await Self.decode(url, longest: key.contains(".icon.") ? 64 : 800) else { continue }
+            for (key, file) in files {
+                guard let image = await Self.decode(file, longest: key.contains(".icon.") ? 64 : 800) else { continue }
                 decoded.append((key, image))
             }
             guard let self else { return }
@@ -487,13 +487,13 @@ final class ClipboardPreviewView: NSView {
         }
         info.append(("File size", "…"))
         info.append(("From", item.app == nil ? item.appName.map { "\($0) (folder)" } ?? "A folder" : item.appName ?? "Unknown"))
-        guard let url = imageURL else { return info }
+        guard let file = storedPicture else { return info }
         let token = self.token
         let needsPicture = pictures[key] == nil
         Task { [weak self] in
             let (picture, bytes) = await Task.detached(priority: .userInitiated) { () -> (NSImage?, Int?) in
-                let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
-                return (needsPicture ? Self.thumbnail(url) : nil, bytes)
+                let bytes = try? file.location.resourceValues(forKeys: [.fileSizeKey]).fileSize
+                return (needsPicture ? Self.thumbnail(file) : nil, bytes)
             }.value
             guard let self else { return }
             if let picture { self.pictures[key] = picture }
@@ -595,8 +595,8 @@ final class ClipboardPreviewView: NSView {
     // MARK: - Off the main thread
 
     /// At most 900 pixels wide: a big screenshot shows at once.
-    nonisolated private static func thumbnail(_ url: URL) -> NSImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+    nonisolated private static func thumbnail(_ file: ClipboardPicture) -> NSImage? {
+        guard let source = file.source(),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                   kCGImageSourceCreateThumbnailFromImageAlways: true,
                   kCGImageSourceThumbnailMaxPixelSize: 900,
@@ -608,9 +608,9 @@ final class ClipboardPreviewView: NSView {
     }
 
     /// A kept preview picture or icon.
-    nonisolated private static func decode(_ url: URL, longest: Int) async -> NSImage? {
+    nonisolated private static func decode(_ file: ClipboardPicture, longest: Int) async -> NSImage? {
         await Task.detached(priority: .userInitiated) { () -> NSImage? in
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+            guard let source = file.source(),
                   let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                       kCGImageSourceCreateThumbnailFromImageAlways: true,
                       kCGImageSourceThumbnailMaxPixelSize: longest

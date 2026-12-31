@@ -596,7 +596,7 @@ final class LauncherController: NSObject {
     var onClipboardMode: (() -> Void)?
     /// The copy not kept since this was last asked, as one line; then nil.
     var clipboardNotKept: (() -> String?)?
-    var clipboardImageURL: ((ClipboardStore.Item) -> URL?)?
+    var clipboardPicture: ((ClipboardStore.Item) -> ClipboardPicture?)?
     /// ⇥ in the history: the copies a decision model finds for what was
     /// typed, as a person would describe it. Nil: no key, or it failed.
     var clipboardMeaning: ((String) async -> ClipboardHistory.MeaningResult?)?
@@ -2194,11 +2194,11 @@ final class LauncherController: NSObject {
         let item = results.indices.contains(row) ? results[row] : nil
         if clipboardMode {
             guard case .clip(let clip) = item else {
-                clipPreview.show(nil, imageURL: nil)
+                clipPreview.show(nil, storedPicture: nil)
                 return
             }
             clipPreview.searched = clipWordsShown
-            clipPreview.show(clip, imageURL: clip.kind == .image ? clipboardImageURL?(clip) : nil)
+            clipPreview.show(clip, storedPicture: clip.kind == .image ? clipboardPicture?(clip) : nil)
         } else if mode == .snippets {
             guard case .snippet(let snippet) = item else {
                 snippetPreview.show(nil, preview: nil, details: .init())
@@ -3432,13 +3432,15 @@ final class LauncherController: NSObject {
     var lookWindow: NSWindow { lookPanel }
 
     /// The selected copy's picture or file, and what to call it.
-    private func lookable() -> (file: URL, name: String, gone: Bool)? {
+    private func lookable() -> (file: URL, name: String, gone: Bool, picture: ClipboardPicture?)? {
         let row = tableView.selectedRow
-        guard clipboardMode, results.indices.contains(row), case .clip(let clip) = results[row], let file = clipFile(clip) else { return nil }
+        guard clipboardMode, results.indices.contains(row), case .clip(let clip) = results[row] else { return nil }
+        let picture = clip.kind == .image ? clipboardPicture?(clip) : nil
+        guard let file = picture?.location ?? clipFile(clip) else { return nil }
         // A file is looked for now, when asked: never as the list is drawn.
         let gone = clip.kind == .files && !FileManager.default.fileExists(atPath: file.path)
         let name = clip.kind == .image ? ["Image", clip.size, clip.appName].compactMap { $0 }.joined(separator: " · ") : file.lastPathComponent
-        return (file, name, gone)
+        return (file, name, gone, picture)
     }
 
     /// ⌘Y, ⌘K → Quick Look: the selected copy large over the launcher, or
@@ -3450,7 +3452,7 @@ final class LauncherController: NSObject {
             say("“\(look.name)” is no longer where it was copied.")
             return
         }
-        lookPanel.show(look.file, named: look.name, over: panel)
+        lookPanel.show(look.file, picture: look.picture, named: look.name, over: panel)
     }
 
     /// The selection moved while a copy shows large: the new one shows,
@@ -3461,7 +3463,7 @@ final class LauncherController: NSObject {
             closeLook()
             return
         }
-        if look.file != lookPanel.file { lookPanel.show(look.file, named: look.name, over: panel) }
+        if look.file != lookPanel.file { lookPanel.show(look.file, picture: look.picture, named: look.name, over: panel) }
     }
 
     /// True when a copy was showing large.
@@ -5352,7 +5354,8 @@ extension LauncherController: NSTableViewDataSource, NSTableViewDelegate {
         case .text(let text):
             return text as NSString
         case .picture:
-            guard let stored = clipboardImageURL?(clip) else { return nil }
+            guard let picture = clipboardPicture?(clip) else { return nil }
+            guard let stored = picture.file else { return picture.image() }
             // Its own file is named by the history; dropped in a folder,
             // the copy wants a name a person reads (`ClipboardDragExports`).
             let export = ClipboardDragExports.make(from: stored, named: ClipboardDrag.pictureName(size: clip.size, copied: clip.copiedAt), id: clip.id)
@@ -5691,8 +5694,8 @@ extension LauncherController: NSTableViewDataSource, NSTableViewDelegate {
 
     /// A kept picture, 64 pixels at most a side, as PNG; nil when its file
     /// is gone or is no picture.
-    nonisolated private static func smallPicture(at url: URL) -> Data? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+    nonisolated private static func smallPicture(_ picture: ClipboardPicture) -> Data? {
+        guard let source = picture.source(),
               let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                   kCGImageSourceCreateThumbnailFromImageAlways: true,
                   kCGImageSourceThumbnailMaxPixelSize: 64
@@ -5733,11 +5736,11 @@ extension LauncherController: NSTableViewDataSource, NSTableViewDelegate {
             // Drawn small off the main thread (a screenshot's whole PNG is
             // read for it: ~20 ms each, 250 ms for a first page of them,
             // measured 2026-11-11); the row has its picture when it is made.
-            guard let url = clipboardImageURL?(item) else { return CommandIcon.image(for: "photo") }
+            guard let picture = clipboardPicture?(item) else { return CommandIcon.image(for: "photo") }
             if thumbnailsUnderWay.insert(item.id).inserted {
                 let id = item.id
                 Task.detached(priority: .userInitiated) { [weak self] in
-                    let small = Self.smallPicture(at: url)
+                    let small = Self.smallPicture(picture)
                     await self?.thumbnailMade(small, for: id)
                 }
             }

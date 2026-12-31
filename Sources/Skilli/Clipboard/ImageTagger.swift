@@ -5,8 +5,8 @@ import SkilliCore
 /// in one request: its kind, and whether there is a person in it. About
 /// 1,000 input tokens: $0.00004 at TypeSafe's price.
 enum ImageTagger {
-    static func tags(for url: URL, key: String) async -> ImageTags? {
-        guard let image = NSImage(contentsOf: url), let data = JevImages.jpeg(image, longest: 512) else { return nil }
+    static func tags(for picture: ClipboardPicture, key: String) async -> ImageTags? {
+        guard let image = picture.image(), let data = JevImages.jpeg(image, longest: 512) else { return nil }
         let reference = "image-\(UUID().uuidString)"
         do {
             let answers = try await JevImages.judge(

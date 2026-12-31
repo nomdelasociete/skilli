@@ -47,6 +47,7 @@ enum Benchmark {
         /// ~0 (≤ 0.02); higher means the window clips the glass shadow into a
         /// square edge. -1 when the capture failed.
         let glassEdgeAlpha: [String: Double]
+        let clipboardStorage: ClipboardBenchmark?
     }
 
     /// Off-screen captures only render faithfully in the light appearance.
@@ -179,7 +180,8 @@ enum Benchmark {
             bindingCount: ShortcutConfig.defaults.shortcuts.filter { $0.keys != nil }.count,
             leaderOverlayShowMs: leaderOverlayShow.milliseconds,
             layoutKeyCodes: layoutKeyCodes,
-            glassEdgeAlpha: glassEdgeAlpha
+            glassEdgeAlpha: glassEdgeAlpha,
+            clipboardStorage: try? ClipboardBenchmark.measure()
         )
     }
 

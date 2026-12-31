@@ -52,6 +52,14 @@ struct PrivacyPane: View {
             }
 
             Section {
+                LabeledContent {
+                    Button("Clipboard…") { open(.clipboard) }
+                } label: {
+                    LabelDetail("Encrypt clipboard history", context.clipboard.protectionStatus)
+                }
+            }
+
+            Section {
                 Label {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(PrivacyMap.statement)

@@ -120,7 +120,7 @@ public enum BackupPlan {
     /// transcript's text), and Better transcription's model (2026-10-26:
     /// 1.6 GB, downloaded again). Each by its exact name: an item merely
     /// named like one is the user's and is backed up.
-    public static let neverCopied: Set<String> = Set(["mcp.sock", "Clipboard", "Recordings", modelsFolder] + RecordingSearch.indexFiles)
+    public static let neverCopied: Set<String> = Set(["mcp.sock", "Clipboard", ".Clipboard-conversion", "Recordings", modelsFolder] + RecordingSearch.indexFiles)
     /// Better transcription's model (1.6 GB), downloaded again rather than
     /// backed up.
     public static let modelsFolder = "Models"
