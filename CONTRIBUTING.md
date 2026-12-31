@@ -53,6 +53,44 @@ can go straight to a pull request.
 6. Open the pull request: what it changes, why, the issue it closes, and how
    you tested it.
 
+## Inspecting a layout locally
+
+Build Debug, then invoke the executable directly from the build products
+directory. Both flags are required. The inspector exits before normal app
+startup, leaves a running copy alone and needs no permissions.
+
+```sh
+Skilli.app/Contents/MacOS/Skilli --demo --inspect --mode clipboard --query Camille \
+  --appearance light --screenshot clipboard.png --output clipboard.json
+Skilli.app/Contents/MacOS/Skilli --demo --inspect --mode settings --pane launcher
+```
+
+- `--mode` selects `launcher` (default), `clipboard`, `actions` (⌘K), `ask`,
+  `settings` or `recorder`. `--appearance` accepts `dark` (default) or `light`.
+- `--query` filters fixture rows or sets the Ask title. No search providers,
+  clipboard, models or recording devices are used. Settings accepts a pane
+  identifier or sidebar title with `--pane` (default General). The sidebar
+  and headers use the app's views. The form uses inert controls from
+  `SettingsTable` because live panes read accounts, permissions and files.
+- PNG and JSON paths are optional. Without `--output`, JSON goes to stdout.
+  Findings leave the exit status at 0. Invalid arguments, rendering or write
+  errors and builds without `SKILLI_SELFTEST` return 2 with a diagnostic on stderr.
+- JSON includes `mode`, `query`, `appearance`, `windowSize` as `[width,height]`,
+  `nodeCount`, `tree`, `findings`, and, when supplied, `pane` and `screenshotPath`.
+  Each node has `className`, `role`, `frame`, `bounds`, `isHidden`, `isTruncated`
+  and ordered `children`. Optional fields are `identifier`, `accessibilityLabel`,
+  `title`, `text` and the occupied span of a label, `textFrame`. Rectangles use `[[x,y],[width,height]]` in points. Frames
+  share the window's bottom-left origin. Bounds are local.
+- Each finding has a JSON Pointer `path`, `message`, `frame`, `severity` and
+  `kind`. Warnings cover `outOfBounds`, `siblingOverlap` (intersection frame)
+  and `missingAccessibilityLabel`. The geometry checks allow 2 points of
+  slack. `truncatedText` is informational because ellipses can be intentional.
+  For example, `jq '.findings[] | select(.severity == "warning")' clipboard.json`
+  lists just the warnings.
+
+The tree covers AppKit views. SwiftUI can draw several elements inside one
+view. Use the end-to-end checks for the live panes, exact glass and interaction.
+
 ## A few rules
 
 - **Privacy.** No telemetry. Anything new that sends data to a provider is

@@ -13,6 +13,10 @@ final class UsageStore {
         counts = UserDefaults.standard.dictionary(forKey: Self.defaultsKey) as? [String: Int] ?? [:]
     }
 
+    #if SKILLI_SELFTEST
+    init(counts: [String: Int]) { self.counts = counts }
+    #endif
+
     /// Logarithmic so a daily-driver app does not drown out a precise query.
     func boost(for url: URL) -> Int {
         guard let count = counts[url.path], count > 0 else { return 0 }

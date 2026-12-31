@@ -287,7 +287,7 @@ final class LauncherController: NSObject {
     var isInScript: Bool { mode == .script }
     /// Search Browser History: words in titles and addresses as you type;
     /// ⇥ by meaning. Return opens the page in its browser, ⌘Return copies.
-    var historySource = BrowserHistory.Source()
+    lazy var historySource = BrowserHistory.Source()
     /// Safari is here but its history is behind Full Disk Access: the
     /// History mode offers to turn it on (read once as the mode opens).
     private var historyNeedsDiskAccess = false
@@ -801,6 +801,31 @@ final class LauncherController: NSObject {
     var fieldTextSelected: Bool {
         !searchField.stringValue.isEmpty && searchField.currentEditor()?.selectedRange == NSRange(location: 0, length: (searchField.stringValue as NSString).length)
     }
+
+    #if SKILLI_SELFTEST
+    /// Populate the existing panel without show, prewarm, field editing or
+    /// a live search (even a query that looks like a mode prefix is inert).
+    func prepareInspection(_ options: InspectOptions, rows: [LauncherItem]) {
+        searchField.stringValue = options.query
+        results = rows
+        if options.mode == .clipboard {
+            mode = .clipboard
+            modeChip.isHidden = false
+            showClipboardChip()
+            setSplit(.clipboard)
+            if case .clip(let copy) = rows.first { sectionHeader.stringValue = ClipboardDay.header(copy.copiedAt) }
+        } else {
+            sectionHeader.stringValue = options.query.isEmpty ? "Suggestions" : "Results"
+        }
+        selectionLabel.isHidden = true
+        emptyState.isHidden = !rows.isEmpty
+        tableView.reloadData()
+        if !rows.isEmpty { tableView.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false) }
+        updatePreview()
+        updateFooter()
+        if options.mode == .actions { showActions() }
+    }
+    #endif
 
     /// Forces window server backing and first layout so the first real show
     /// is as fast as every later one.

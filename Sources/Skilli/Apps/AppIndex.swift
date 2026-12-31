@@ -49,6 +49,18 @@ final class AppIndex {
         runningObservation = Self.observeRunningApps { [weak self] in self?.runningPaths = Self.runningPaths() }
     }
 
+    #if SKILLI_SELFTEST
+    /// No workspace observation, scan or icon lookup in the inspector.
+    init(demoApps: [(String, String)]) {
+        entries = demoApps.map { name, symbol in
+            let path = "/System/Applications/\(name).app"
+            let url = URL(fileURLWithPath: path, isDirectory: true)
+            iconCache[url] = CommandIcon.image(for: symbol)
+            return Entry(name: name, url: url, realPath: path, candidates: [FuzzyCandidate(name)])
+        }
+    }
+    #endif
+
     func isRunning(_ entry: Entry) -> Bool {
         runningPaths.contains(entry.realPath)
     }
