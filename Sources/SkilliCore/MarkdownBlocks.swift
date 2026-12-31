@@ -24,24 +24,49 @@ public enum MarkdownBlocks {
         public let kind: Kind
         /// The text without its marker ("- ", "## ", "> ").
         public let text: String
+        /// The fence a line of code is in.
+        public let fence: Fence?
 
-        public init(_ kind: Kind, _ text: String) {
+        public init(_ kind: Kind, _ text: String, fence: Fence? = nil) {
             self.kind = kind
             self.text = text
+            self.fence = fence
+        }
+    }
+
+    /// A fenced code block.
+    public struct Fence: Equatable, Sendable {
+        /// Its place among the text's fences: two in a row stay two.
+        public let number: Int
+        /// The word after the opening "```": "swift".
+        public let language: String?
+
+        public init(number: Int, language: String?) {
+            self.number = number
+            self.language = language
+        }
+
+        /// "```swift", "``` js", "```ts title=\"a.ts\"", "```{.python}".
+        static func language(_ opening: String) -> String? {
+            let info = opening.drop { $0 == "`" || $0 == "~" }.drop { " {.".contains($0) }
+            let word = info.prefix { !$0.isWhitespace && !"{},:`".contains($0) }
+            return word.isEmpty ? nil : String(word)
         }
     }
 
     public static func lines(_ markdown: String) -> [Line] {
         var lines: [Line] = []
         var inCode = false
+        var fence = Fence(number: -1, language: nil)
         for raw in markdown.components(separatedBy: "\n") {
             let trimmed = raw.trimmingCharacters(in: .whitespaces)
             if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
                 inCode.toggle()
+                if inCode { fence = Fence(number: fence.number + 1, language: Fence.language(trimmed)) }
                 continue
             }
             if inCode {
-                lines.append(Line(.code, raw))
+                lines.append(Line(.code, raw, fence: fence))
                 continue
             }
             if trimmed.isEmpty {

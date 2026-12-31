@@ -27,9 +27,17 @@ final class MarkdownBlocksTests: XCTestCase {
         XCTAssertEqual(lines[5], .init(.numbered(marker: "1.", depth: 0), "first"))
         XCTAssertEqual(lines[6], .init(.numbered(marker: "12)", depth: 0), "twelfth"))
         XCTAssertEqual(lines[7], .init(.quote, "a quote"))
-        XCTAssertEqual(lines[8], .init(.code, "let x = 1"))
+        XCTAssertEqual(lines[8], .init(.code, "let x = 1", fence: .init(number: 0, language: "swift")))
         XCTAssertEqual(lines[9], .init(.rule, ""))
         XCTAssertEqual(lines[10], .init(.paragraph, "#hashtag stays text"))
+    }
+
+    func testFencesSayTheirLanguageAndStayApart() {
+        let text = "```ts title=\"a.ts\"\nlet a\n\nlet b\n```\n~~~ python\nx\n~~~\n```\nplain\n```\n```{.rust}\ny\n```"
+        let code = MarkdownBlocks.lines(text).filter { $0.kind == .code }
+        XCTAssertEqual(code.map(\.text), ["let a", "", "let b", "x", "plain", "y"])
+        XCTAssertEqual(code.map(\.fence?.number), [0, 0, 0, 1, 2, 3])
+        XCTAssertEqual(code.map(\.fence?.language), ["ts", "ts", "ts", "python", nil, "rust"])
     }
 
     func testPlainAndDetection() {

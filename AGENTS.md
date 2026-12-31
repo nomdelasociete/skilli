@@ -546,6 +546,16 @@ starts from it.
   derived from them): they stay vibrant on glass in light and dark.
 - Selection is a soft capsule (`Theme.selectionFill`), never the classic
   blue highlight; text keeps its label color.
+- Code has its colors (`SyntaxHighlight` in SkilliCore: a lexer, no
+  parser, no dependency; `Theme.Syntax`, light and dark, 4.5:1): the
+  clipboard history's code copies and the code blocks of an answer in
+  the card, never what is copied or pasted. The language is the one named
+  (`CodeLanguage`, a fence's word), else told from the text; markup, a
+  diff, plain text and prose keep one color. In a preview the colors are
+  temporary attributes: in the text itself they slow its layout.
+- The launcher's list fades at an edge that hides more rows
+  (`ScrollEdgeFade`, how deep in `ScrollEdges`): nothing when every row
+  fits (no mask at all), and never over the selected row at rest there.
 - Keyboard affordances are drawn as `KeycapView`s; no debug numbers in the UI
   (perf lives in logs and the benchmark).
 
@@ -4196,8 +4206,8 @@ re-investigating.
   else its icon) and name, Kind, Size, Where, Modified; several: each
   one's icon, name and kind from its extension (nothing read from disk),
   "and N more"; an email address, a phone number or an address on a card
-  (a tinted symbol, the value, what it is); code monospaced under its
-  language's name; text with a fade at the bottom, Size, and Reading time
+  (a tinted symbol, the value, what it is); code monospaced and in its
+  colors under its language's name; text with a fade at the bottom, Size, and Reading time
   from 400 words. A copied color's row shows its swatch. Showing a row
   costs 0.3–2 ms on the mini (`lastShowSteps`); pictures, file details,
   Quick Look and link previews are read off the main thread and fill in

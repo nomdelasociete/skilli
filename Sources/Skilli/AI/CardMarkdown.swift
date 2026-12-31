@@ -2,9 +2,10 @@ import AppKit
 import SkilliCore
 
 /// The Markdown an AI answers with, as the card shows it: headings in
-/// semibold, bullets as •, code in SF Mono, bold, italic, inline code and
-/// links styled; the markers themselves never shown. Text without Markdown
-/// stays exactly as written.
+/// semibold, bullets as •, code in SF Mono (a block of it in its colors,
+/// `SyntaxHighlight`), bold, italic, inline code and links styled; the
+/// markers themselves never shown. Text without Markdown stays exactly as
+/// written.
 enum CardMarkdown {
     /// `color` nil: no color at all (for the clipboard, where the app
     /// pasted into picks its own).
@@ -13,6 +14,8 @@ enum CardMarkdown {
         let result = NSMutableAttributedString()
         let lines = MarkdownBlocks.lines(text)
         let indentStep = font.pointSize
+        // The code blocks: where each starts in the result, and its lines.
+        var blocks: [(fence: MarkdownBlocks.Fence, start: Int, lines: [String])] = []
         for (index, line) in lines.enumerated() {
             if index > 0 { result.append(plain("\n", font: font, color: color)) }
             let start = result.length
@@ -23,6 +26,12 @@ enum CardMarkdown {
                 result.append(plain("———", font: font, color: color == nil ? nil : .tertiaryLabelColor))
             case .code:
                 result.append(plain(line.text, font: monospaced(font), color: color))
+                guard let fence = line.fence else { continue }
+                if blocks.last?.fence == fence {
+                    blocks[blocks.count - 1].lines.append(line.text)
+                } else {
+                    blocks.append((fence, start, [line.text]))
+                }
             case .heading(let level):
                 let size = font.pointSize + (level <= 2 ? 1 : 0)
                 result.append(inline(line.text, font: NSFont.systemFont(ofSize: size, weight: .semibold), color: color))
@@ -44,6 +53,13 @@ enum CardMarkdown {
                 result.addAttribute(.paragraphStyle, value: style, range: NSRange(location: start, length: result.length - start))
             case .paragraph:
                 result.append(inline(line.text, font: font, color: color))
+            }
+        }
+        // A block is read whole: a string or a comment can go over its
+        // lines. A dimmed text (a question's context) stays in one color.
+        if color == .labelColor {
+            for block in blocks {
+                result.color(SyntaxHighlight.spans(in: block.lines.joined(separator: "\n"), language: block.fence.language), offset: block.start)
             }
         }
         return result

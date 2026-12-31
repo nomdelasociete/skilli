@@ -8502,7 +8502,7 @@ final class SelfTest {
     private func askShowsMarkdown() async {
         let name = "Answers in Markdown: styled in the card (no ** or ##), copied as rich text and as plain text without markers"
         let popover = context.aiActions.popover
-        let answer = "## Deux tâches en cours\n- **SAFR-123** « Développer le lot 3 » : *échéance dépassée*\n- **ALPIN-17** : pas démarrée, voir `listTasks`"
+        let answer = "## Deux tâches en cours\n- **SAFR-123** « Développer le lot 3 » : *échéance dépassée*\n- **ALPIN-17** : pas démarrée, voir `listTasks`\n```swift\nlet reste = 2\n```"
         context.ai.testEngine = FakeTextEngine(chunks: [answer], delay: .milliseconds(20))
         context.aiActions.routeOverride = .answer
         let clipboard = PasteboardSnapshot(NSPasteboard.general)
@@ -8530,13 +8530,16 @@ final class SelfTest {
         let range = (text as NSString).range(of: "SAFR-123")
         let font = range.location == NSNotFound ? nil : shown.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont
         let bold = font?.fontDescriptor.symbolicTraits.contains(.bold) == true
+        let keyword = (text as NSString).range(of: "let reste")
+        let colored = keyword.location != NSNotFound
+            && shown.attribute(.foregroundColor, at: keyword.location, effectiveRange: nil) as? NSColor == Theme.Syntax.color(.keyword)
         await pressKey(nil, code: CGKeyCode(kVK_Return))
         await pause(200)
         let plain = NSPasteboard.general.string(forType: .string) ?? ""
         let rich = NSPasteboard.general.data(forType: .rtf) != nil
         let plainClean = plain.hasPrefix("Deux tâches en cours\n• SAFR-123") && !plain.contains("**")
-        record(name, done && markersGone && bulleted && bold && rich && plainClean,
-               "shown “\(text.prefix(80).replacingOccurrences(of: "\n", with: " ⏎ "))”, bold: \(bold); copied plain “\(plain.prefix(60).replacingOccurrences(of: "\n", with: " ⏎ "))”, rich text: \(rich)", nil)
+        record(name, done && markersGone && bulleted && bold && colored && rich && plainClean,
+               "shown “\(text.prefix(80).replacingOccurrences(of: "\n", with: " ⏎ "))”, bold: \(bold), code colored: \(colored); copied plain “\(plain.prefix(60).replacingOccurrences(of: "\n", with: " ⏎ "))”, rich text: \(rich)", nil)
     }
 
     /// Contacts kept in memory for the test (never the Mac's own, never a
@@ -17400,9 +17403,9 @@ final class SelfTest {
         await down()
         _ = await check(.address, "address") { preview.shownTitle.hasPrefix("1 Infinite Loop") }
         await down()
-        _ = await check(.code, "code") { info("Content") == "Code · Swift" }
+        _ = await check(.code, "code") { info("Content") == "Code · Swift" && preview.codeColors.count >= 3 }
         await down()
-        _ = await check(.text, "text") { info("Reading time") == "About 2 min" }
+        _ = await check(.text, "text") { info("Reading time") == "About 2 min" && preview.codeColors.isEmpty }
         let readBefore = served.paths
 
         // Show link previews off: the link as it is, nothing read.
