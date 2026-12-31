@@ -157,6 +157,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     var sheetShown: Bool { window?.attachedSheet?.isVisible ?? false }
     /// Self-test hook: that sheet has the keys.
     var sheetIsKey: Bool { window?.attachedSheet?.isKeyWindow ?? false }
+    /// Self-test hook: how many sheets have ended on this window (distinguishes
+    /// one editor closing right before a waiting one opens).
+    private(set) var endedSheets = 0
 
     /// Self-test hook: switches the open window to `pane` and draws it
     /// now, as a click in the sidebar does; how long that took.
@@ -420,7 +423,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         sheetObserver = NotificationCenter.default.addObserver(forName: NSWindow.didEndSheetNotification, object: window,
                                                                queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.waitingNew != nil else { return }
+                guard let self else { return }
+                self.endedSheets += 1
+                guard self.waitingNew != nil else { return }
                 // After SwiftUI let go of the sheet. Read then, not now: the
                 // window closed meanwhile dropped it (`windowWillClose`), so
                 // a window opened again never gets it.

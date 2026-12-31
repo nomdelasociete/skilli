@@ -18308,10 +18308,16 @@ final class SelfTest {
                             await captureSettingsBothWays(as: "settings-snippet-from-copy")
                             /// esc in the editor: its Cancel. False when the
                             /// sheet did not take the keys or stayed open.
-                            func cancelled() async -> Bool {
+                            /// With `replacing`, a queued editor may open right
+                            /// after `didEndSheetNotification`, before polling
+                            /// observes `!sheetShown`, so count ended sheets.
+                            func cancelled(replacing: Bool = false) async -> Bool {
                                 guard await waitUntil(timeout: 2, { settings.sheetIsKey }) != nil else { return false }
+                                let before = settings.endedSheets
                                 await pressKey(nil, code: CGKeyCode(kVK_Escape))
-                                return await waitUntil(timeout: 2) { !settings.sheetShown } != nil
+                                return await waitUntil(timeout: 2) {
+                                    replacing ? settings.endedSheets > before : !settings.sheetShown
+                                } != nil
                             }
                             if await cancelled() {
                                 // Asked while another editor is open: it
@@ -18320,7 +18326,7 @@ final class SelfTest {
                                 settings.showNew(.snippet)
                                 if await waitUntil(timeout: 3, { settings.sheetShown }) != nil {
                                     settings.showNew(.snippet, text: "Quokka waits its turn")
-                                    let first = await cancelled()
+                                    let first = await cancelled(replacing: true)
                                     let came = await waitUntil(timeout: 3) { settings.sheetShown && fields("Quokka waits its turn") == 2 } != nil
                                     if !first || !came { problems.append("a copy saved while an editor was open: that one closed \(first), its own came with its text \(came)") }
                                     if settings.sheetShown, !(await cancelled()) { problems.append("esc did not close the editor that waited") }
