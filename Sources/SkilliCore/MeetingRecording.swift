@@ -521,6 +521,12 @@ public struct TrackTimeline: Sendable {
                     written += gap
                 } else if gap < 0 {
                     from = min(to, from - gap)
+                    // A late buffer already written in full must not move
+                    // next backwards: that would add silence on the next one.
+                    if from == to {
+                        index = to
+                        continue
+                    }
                 }
                 // How far the device's clock took the run from the host's.
                 let expected = fileTime(of: hostTime + Double(from) / rate) * rate
