@@ -2,7 +2,8 @@ import SkilliCore
 
 extension Simulation {
     static var recorder: Simulation {
-        Simulation(name: "recorder", alphabet: "bbbbgdprwlLs", probes: [
+        Simulation(name: "recorder", alphabet: "bbbbghdprwlLs", probes: [
+            ("late host stamp followed by contiguous audio", "bh"),
             ("late duplicate cannot rewind the sample clock", "bblb"),
             ("backward sample step with live audio", "bdb"),
             ("very late duplicate after six seconds", "bbbbbbbbbbbbLb"),
@@ -12,7 +13,7 @@ extension Simulation {
             ("stop during pause and begin again", "bpgsbb"),
             ("missing last buffers", "bggprg")
         ]) { trace in
-            // Four frames per buffer, on an exact binary clock. Count active
+            // Four frames per regular buffer on an exact binary clock. Count active
             // frames independently of the timeline's host/sample clock mapping.
             var track = TrackTimeline(rate: 8, start: 0)
             var cursor = 0
@@ -68,6 +69,16 @@ extension Simulation {
                         let late = track.place(sampleTime: Double(old.sample), hostTime: old.host, frames: 4)
                         if !late.isEmpty { return "duplicate audio" }
                     }
+                case "h":
+                    // A delayed callback drains a single frame stamped half a
+                    // second late, then the next four normally stamped frames.
+                    guard hasRun, !paused, !resumed, track.written == active else { continue }
+                    let late = track.place(sampleTime: Double(sample), hostTime: now + 0.5, frames: 1)
+                    if late != [.frames(0..<1)] { return "late host stamp" }
+                    cursor += 1
+                    sample += 1
+                    active += 1
+                    fallthrough
                 default: // b delivers a buffer, g loses it, d steps back four seconds
                     if event != "g" {
                         let missing = active - track.written

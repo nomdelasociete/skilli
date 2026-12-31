@@ -311,6 +311,16 @@ final class TrackTimelineTests: XCTestCase {
         XCTAssertEqual(timeline.place(sampleTime: 11, hostTime: 10.11, frames: 4), [.frames(0..<4)])
     }
 
+    func testOneHostStampASecondLateDoesNotDropFollowingLiveBuffers() {
+        var timeline = TrackTimeline(rate: 100, start: 10)
+        _ = timeline.place(sampleTime: 0, hostTime: 10, frames: 1)
+        // A fallback timestamp on the second buffer is one second late.
+        XCTAssertEqual(timeline.place(sampleTime: 1, hostTime: 11.01, frames: 1), [.frames(0..<1)])
+        let live = feed(&timeline, sampleTime: 2, hostTime: 10.02, buffers: 101, size: 1)
+        XCTAssertEqual(live.filter { $0 == .frames(0..<1) }.count, 101)
+        XCTAssertEqual(timeline.written, 103)
+    }
+
     func testDuplicateBeforePauseCannotAddResumeJumps() {
         var timeline = TrackTimeline(rate: 100, start: 10)
         timeline.pause(at: 10.1)
