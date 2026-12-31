@@ -60,6 +60,8 @@ public enum SyntaxHighlight {
         /// Quotes that open over lines and were once found never to close:
         /// not looked for again, or a text full of them is read each time.
         private var unclosed: [UInt32] = []
+        /// Up to here, code inside a string was looked for and never closed.
+        private var unbalanced = 0
 
         /// `limit`: how many UTF-16 units of `text` are read at most.
         public init(_ text: String, language: String? = nil, limit: Int = .max) {
@@ -348,30 +350,30 @@ public enum SyntaxHighlight {
 
         /// `search` for what closes a string over lines, once it is known
         /// not to be there never again.
-        private mutating func overLines(_ quote: UInt16, _ hashes: Int = 0, search: (Lexer) -> Int?) -> Int? {
+        private mutating func overLines(_ quote: UInt16, _ hashes: Int = 0, search: (inout Lexer) -> Int?) -> Int? {
             let opened = UInt32(quote) << 8 | UInt32(hashes)
             guard !unclosed.contains(opened) else { return nil }
-            let end = search(self)
+            let end = search(&self)
             if end == nil { unclosed.append(opened) }
             return end
         }
 
         /// Just after the `quote` that closes; nil when none does.
-        private func closing(_ quote: UInt16, from start: Int, overLines: Bool, escapes: Bool, interpolates: Bool) -> Int? {
+        private mutating func closing(_ quote: UInt16, from start: Int, overLines: Bool, escapes: Bool, interpolates: Bool) -> Int? {
             var end = start
             while end < units.count {
                 let c = units[end]
                 if c == quote { return end + 1 }
                 if c == .newline, !overLines { return nil }
                 if c == .backslash, escapes {
-                    if interpolates, unit(end + 1) == .openParen, let after = balancedEnd(end + 1, .openParen, .closeParen) {
+                    if interpolates, unit(end + 1) == .openParen, let after = balancedEnd(end + 1, .openParen, .closeParen, overLines: overLines) {
                         end = after
                         continue
                     }
                     // An escaped end of line still ends a one-line string's line.
                     if unit(end + 1) == .newline, !overLines { return nil }
                     end += 2
-                } else if c == .dollar, quote == .backtick, unit(end + 1) == .openBrace, let after = balancedEnd(end + 1, .openBrace, .closeBrace) {
+                } else if c == .dollar, quote == .backtick, unit(end + 1) == .openBrace, let after = balancedEnd(end + 1, .openBrace, .closeBrace, overLines: overLines) {
                     end = after
                 } else {
                     end += 1
@@ -381,16 +383,23 @@ public enum SyntaxHighlight {
         }
 
         /// Past the code inside a string, "\(…)" or "${…}", quotes and
-        /// all; nil when it does not close soon.
-        private func balancedEnd(_ start: Int, _ open: UInt16, _ close: UInt16) -> Int? {
+        /// all; nil when it does not close: before its line ends in a
+        /// one-line string, soon in one over lines. What was read for
+        /// nothing is not read again: one that opens there is plain text.
+        private mutating func balancedEnd(_ start: Int, _ open: UInt16, _ close: UInt16, overLines: Bool) -> Int? {
+            guard start >= unbalanced else { return nil }
+            let limit = overLines ? min(units.count, start + 2_000) : units.count
             var depth = 0
-            for index in start..<min(units.count, start + 200) {
+            var index = start
+            while index < limit, overLines || units[index] != .newline {
                 if units[index] == open { depth += 1 }
                 if units[index] == close {
                     depth -= 1
                     if depth == 0 { return index + 1 }
                 }
+                index += 1
             }
+            unbalanced = index
             return nil
         }
 
@@ -463,11 +472,18 @@ public enum SyntaxHighlight {
 
         /// A few signs at the start of the text, cheap enough for each
         /// key of the history: brackets then a string for JSON, a shebang
-        /// or a "$ " prompt for a shell, a statement's first word for SQL.
+        /// or a "$ " prompt for a shell, a statement's first word for SQL,
+        /// then lines shaped as code.
         private static func sniffed(_ units: [UInt16]) -> Grammar? {
             guard let first = units.firstIndex(where: { !$0.isSpace }) else { return nil }
             let head = String(decoding: units[first..<min(units.count, first + 400)], as: UTF16.self)
             let start = units[first]
+            // Markup and a diff, named or not (`uncolored`).
+            if start == .openAngle, let next = head.dropFirst().first, next.isLetter || "!?/".contains(next) { return nil }
+            let lines = head.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+            if ["diff --git ", "--- ", "+++ "].contains(where: head.hasPrefix) || lines.contains(where: { $0.hasPrefix("@@ ") || $0.hasPrefix("diff --git ") }) {
+                return nil
+            }
             if start == .openBrace || start == .openBracket {
                 let inside = head.dropFirst().drop { $0.isWhitespace || $0 == "{" || $0 == "[" }
                 if let quote = inside.first, quote == "\"" {
@@ -485,11 +501,48 @@ public enum SyntaxHighlight {
                 if words.contains(where: { ["FROM", "INTO", "SET", "TABLE", "INDEX", "VIEW", "AS"].contains($0) }) { return sql }
             }
             if ["brew", "git", "npm", "npx", "sudo", "cd", "curl", "export", "echo", "mkdir", "ssh", "docker", "pip"].contains(word),
-               head.dropFirst(word.count).first == " ", !head.contains(";\n"), !head.contains("{") { return shell }
+               head.dropFirst(word.count).first == " ", !head.contains(";\n"), !head.contains("{"), !isSentence(lines[0]) { return shell }
             // Prose in a fence without a name keeps its one color.
-            let isCode = units.prefix(4_000).contains(.equals)
-                || CodeLanguage.looksMarked(String(decoding: units.prefix(4_000), as: UTF16.self))
-            return isCode ? unknown : nil
+            return isCode(lines) ? unknown : nil
+        }
+
+        /// "git is great at this."
+        private static func isSentence(_ line: String) -> Bool {
+            guard let last = line.last, ".?!".contains(last) else { return false }
+            return line.dropLast().last?.isLetter == true
+        }
+
+        /// Whether lines in no language told are code: a third of them
+        /// shaped as only code is. One mark in a sentence ("?a=b" in a
+        /// link, "{name}") says nothing.
+        private static func isCode(_ lines: [String]) -> Bool {
+            guard let first = lines.first else { return false }
+            if first.hasPrefix("//") || first.hasPrefix("/*") || first.hasPrefix("#!") { return true }
+            return lines.filter(isCodeLine).count * 3 >= lines.count
+        }
+
+        private static let declares: Set<Substring> = [
+            "let", "var", "const", "val", "static", "final", "public", "private", "export", "auto", "int", "float", "double", "char", "bool",
+            "string", "String", "local", "mut", "unsigned", "long"
+        ]
+        private static let starts = ["func ", "fn ", "function ", "async function ", "#include ", "#define ", "#import ", "@import "]
+
+        private static func isCodeLine(_ line: String) -> Bool {
+            if line.hasSuffix("{") || line.hasPrefix("}") || line.hasPrefix("//") || line.hasPrefix("/*") { return true }
+            if line.hasSuffix(";"), line.contains(where: { "=(".contains($0) }) || !line.contains(" ") { return true }
+            if line.hasSuffix("}"), line.contains("{"), line.contains(where: { ";=".contains($0) }) { return true }
+            if starts.contains(where: line.hasPrefix) { return true }
+            if line.hasSuffix(":"), line == "else:" || line == "try:" || line.hasPrefix("def ") || line.hasPrefix("class ") { return true }
+            // "print(x)", "a.b(c):": a call from the line's start to its end.
+            if line.hasSuffix(")") || line.hasSuffix("):"), let open = line.firstIndex(of: "("), open != line.startIndex,
+               line[..<open].allSatisfy({ $0.isLetter || $0.isNumber || "_.$@".contains($0) }) { return true }
+            // "name = value", "let name: Type = value".
+            guard let equals = line.firstIndex(of: "="), equals != line.startIndex else { return false }
+            let named = line[..<equals].split(separator: " ")
+            guard let name = named.first else { return false }
+            return declares.contains(name) || (named.count == 1 || (named.count == 2 && named[1].allSatisfy { ":+-*/|&".contains($0) }))
+                && name.first.map { $0.isLetter || "_$@".contains($0) } == true
+                && name.allSatisfy { $0.isLetter || $0.isNumber || "_.$@[]+-:".contains($0) }
         }
 
         /// Said to be text, or in a grammar of their own that would read
@@ -651,7 +704,7 @@ private extension UInt16 {
     static let dash: UInt16 = 0x2D, dot: UInt16 = 0x2E, slash: UInt16 = 0x2F, zero: UInt16 = 0x30, colon: UInt16 = 0x3A
     static let semicolon: UInt16 = 0x3B, equals: UInt16 = 0x3D, question: UInt16 = 0x3F, at: UInt16 = 0x40, openBracket: UInt16 = 0x5B
     static let backslash: UInt16 = 0x5C, underscore: UInt16 = 0x5F, backtick: UInt16 = 0x60, e: UInt16 = 0x65, x: UInt16 = 0x78
-    static let openBrace: UInt16 = 0x7B, closeBrace: UInt16 = 0x7D
+    static let openAngle: UInt16 = 0x3C, openBrace: UInt16 = 0x7B, closeBrace: UInt16 = 0x7D
 
     var isDigit: Bool { self &- 0x30 < 10 }
     var isUpper: Bool { self &- 0x41 < 26 }

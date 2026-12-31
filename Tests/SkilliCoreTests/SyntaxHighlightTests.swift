@@ -116,10 +116,35 @@ final class SyntaxHighlightTests: XCTestCase {
         XCTAssertEqual(dialect("select id from users;"), .sql)
         XCTAssertEqual(dialect("let x = 1"), .generic)
         XCTAssertEqual(dialect("if (a) { b(); }", ""), .generic)
+        XCTAssertEqual(dialect("print(x)\nfor a in b:\n    a.add(1)"), .generic)
+        XCTAssertEqual(dialect("total += 1"), .generic)
+        XCTAssertEqual(dialect("FOO=bar"), .generic)
+        XCTAssertEqual(dialect("// a note\nsome call"), .generic)
+        // What the history finds to be code in no language is colored.
+        let told = "call(a);\nother(b);\nif (c) {\n  d();\n}"
+        XCTAssertEqual(CodeLanguage.guess(told), "")
+        XCTAssertEqual(dialect(told), .generic)
+        // Marks a sentence can hold.
+        for prose in ["See https://example.com/search?q=a&lang=en for more.", "https://example.com/?a=b", "Hello {name}, see [this] and <that>.",
+                      "Set the width = 3 if it is there.", "Open the file(s) for me (if any).", "- first; \n- then: a = b", "git is great for this.",
+                      "snake_case and other_name in a list"] {
+            XCTAssertNil(dialect(prose), prose)
+        }
         // Prose keeps its one color.
         XCTAssertNil(dialect("Select one of these for the list, if it is there."))
         XCTAssertNil(dialect(""))
         XCTAssertNil(dialect(" \n "))
+    }
+
+    /// A grammar of their own, with no name to say so.
+    func testMarkupAndDiffsWithoutANameStayPlain() {
+        for text in ["<div>Hi there</div>", "<div class=\"a\">\n  <p>if</p>\n</div>", "<!DOCTYPE html>\n<html>", "<?xml version=\"1.0\"?>\n<a b=\"c\"/>",
+                     "\n  <a href=\"https://example.com\">let</a>",
+                     "diff --git a/a.swift b/a.swift\nindex 1..2 100644\n--- a/a.swift\n+++ b/a.swift", "--- a/a.js\n+++ b/a.js\n@@ -1 +1 @@\n-let a = 1;",
+                     "+++ b/a.js\n+let a = 1;", "@@ -1,2 +1,2 @@\n-foo();\n+bar();"] {
+            XCTAssertNil(dialect(text), text)
+            XCTAssertEqual(read(text), [], text)
+        }
     }
 
     // MARK: - Edges
@@ -163,6 +188,15 @@ final class SyntaxHighlightTests: XCTestCase {
         XCTAssertEqual(words("1.5 + 1.max + 6.02e-23 + 3e", "swift"), ["number:1.5", "number:1", "number:6.02e-23", "number:3e"])
         XCTAssertEqual(words("MAX_SIZE = HTTPServer", "c"), ["type:HTTPServer"])
         XCTAssertEqual(words("a = https://example.com // b"), ["comment:// b"])
+    }
+
+    func testCodeInsideAString() {
+        // Closed on its line or not at all; the next line is read again.
+        XCTAssertEqual(words("a = \"b \\(c\nlet d = \")\"", "swift"), ["string:\"b \\(c", "keyword:let", "string:\")\""])
+        XCTAssertEqual(words("a = \"\\(b) \\(c\" + 1", "swift"), ["string:\"\\(b) \\(c\"", "number:1"])
+        // Over lines in a template, however long.
+        let long = "`${ [\n" + String(repeating: "`a`,\n", count: 60) + "] }`"
+        XCTAssertEqual(words(long + " + 1", "js"), ["string:" + long, "number:1"])
     }
 
     // MARK: - Pieces
@@ -210,6 +244,29 @@ final class SyntaxHighlightTests: XCTestCase {
     }
 
     // MARK: - Speed
+
+    /// Code inside a string that never closes, opened again and again: on
+    /// each line, and on one. Looked for from each, it took seconds here.
+    func testInterpolationsNeverClosedAreReadOnce() {
+        let start = "import Foundation\nlet a = 1\n"
+        let hostile = [
+            "lines": start + String(repeating: "\")\\(\n", count: 40_000),
+            "one line": start + "\"" + String(repeating: "\\(", count: 80_000),
+            "strings on one line": start + String(repeating: "\"\\(\" ", count: 40_000),
+            "template": start + "`" + String(repeating: "${ ", count: 50_000),
+            "templates": start + String(repeating: "`${` \n", count: 30_000)
+        ]
+        for (name, text) in hostile {
+            for language in ["swift", "js", nil] {
+                let began = ContinuousClock.now
+                var lexer = SyntaxHighlight.Lexer(text, language: language)
+                _ = lexer.spans(upTo: 4_000)
+                assertWellFormed(lexer.spans(upTo: .max), length: (text as NSString).length, name)
+                let took = ContinuousClock.now - began
+                XCTAssertLessThan(took, .seconds(1), "\(name) in \(language ?? "none"): \(took)")
+            }
+        }
+    }
 
     /// Tests run unoptimized: the bound is far over the 0.1 ms a preview's
     /// first 4,000 characters are read in once optimized, and catches a

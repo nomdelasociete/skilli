@@ -46,6 +46,29 @@ public enum MarkdownBlocks {
             self.language = language
         }
 
+        /// The marks a fence opens with, "```" or "~~~", three or more: it
+        /// closes on a line of the same mark, as many at least, and
+        /// nothing else. One that never closes goes to the text's end.
+        struct Marks {
+            let mark: Character
+            let count: Int
+
+            /// `line`: trimmed. nil: no fence opens here ("```a```" is
+            /// code inside a line).
+            init?(opening line: String) {
+                guard let mark = line.first, mark == "`" || mark == "~" else { return nil }
+                let count = line.prefix { $0 == mark }.count
+                guard count >= 3, mark == "~" || !line.dropFirst(count).contains("`") else { return nil }
+                self.mark = mark
+                self.count = count
+            }
+
+            func closes(_ line: String) -> Bool {
+                let marks = line.prefix { $0 == mark }.count
+                return marks >= count && line.dropFirst(marks).allSatisfy(\.isWhitespace)
+            }
+        }
+
         /// "```swift", "``` js", "```ts title=\"a.ts\"", "```{.python}".
         static func language(_ opening: String) -> String? {
             let info = opening.drop { $0 == "`" || $0 == "~" }.drop { " {.".contains($0) }
@@ -56,17 +79,17 @@ public enum MarkdownBlocks {
 
     public static func lines(_ markdown: String) -> [Line] {
         var lines: [Line] = []
-        var inCode = false
+        var open: Fence.Marks?
         var fence = Fence(number: -1, language: nil)
         for raw in markdown.components(separatedBy: "\n") {
             let trimmed = raw.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                inCode.toggle()
-                if inCode { fence = Fence(number: fence.number + 1, language: Fence.language(trimmed)) }
+            if let marks = open {
+                if marks.closes(trimmed) { open = nil } else { lines.append(Line(.code, raw, fence: fence)) }
                 continue
             }
-            if inCode {
-                lines.append(Line(.code, raw, fence: fence))
+            if let marks = Fence.Marks(opening: trimmed) {
+                open = marks
+                fence = Fence(number: fence.number + 1, language: Fence.language(trimmed))
                 continue
             }
             if trimmed.isEmpty {
@@ -108,10 +131,14 @@ public enum MarkdownBlocks {
     /// The answer as plain text, for a paste where styles do not go: the
     /// markers gone ("**SAFR-123**" → "SAFR-123", "## Title" → "Title",
     /// "- item" → "• item"). Inline markers are removed by `plainInline`.
+    /// Blank lines in a row are one, but in code, kept as written.
     public static func plain(_ markdown: String, plainInline: (String) -> String) -> String {
-        lines(markdown).map { line in
+        var afterBlank = false
+        return lines(markdown).compactMap { line in
+            let isBlank = line.kind == .blank || line.kind == .rule
+            defer { afterBlank = isBlank }
             switch line.kind {
-            case .blank, .rule: return ""
+            case .blank, .rule: return afterBlank ? nil : ""
             case .code: return line.text
             case .bullet(let depth): return String(repeating: "  ", count: depth) + "• " + plainInline(line.text)
             case .numbered(let marker, let depth): return String(repeating: "  ", count: depth) + marker + " " + plainInline(line.text)
@@ -119,7 +146,6 @@ public enum MarkdownBlocks {
             }
         }
         .joined(separator: "\n")
-        .replacingOccurrences(of: "\n\n\n", with: "\n\n")
     }
 
     /// Whether the text uses Markdown at all (so plain text stays as is).
