@@ -62,6 +62,9 @@ public enum SyntaxHighlight {
         private var unclosed: [UInt32] = []
         /// Up to here, code inside a string was looked for and never closed.
         private var unbalanced = 0
+        /// The units read ahead to find where strings close, for the tests:
+        /// it grows with the text, never faster.
+        private(set) var readAhead = 0
 
         /// `limit`: how many UTF-16 units of `text` are read at most.
         public init(_ text: String, language: String? = nil, limit: Int = .max) {
@@ -361,6 +364,7 @@ public enum SyntaxHighlight {
         /// Just after the `quote` that closes; nil when none does.
         private mutating func closing(_ quote: UInt16, from start: Int, overLines: Bool, escapes: Bool, interpolates: Bool) -> Int? {
             var end = start
+            defer { readAhead += end - start }
             while end < units.count {
                 let c = units[end]
                 if c == quote { return end + 1 }
@@ -391,6 +395,7 @@ public enum SyntaxHighlight {
             let limit = overLines ? min(units.count, start + 2_000) : units.count
             var depth = 0
             var index = start
+            defer { readAhead += index - start }
             while index < limit, overLines || units[index] != .newline {
                 if units[index] == open { depth += 1 }
                 if units[index] == close {
@@ -404,8 +409,9 @@ public enum SyntaxHighlight {
         }
 
         /// #"…"#: ends at a quote with as many "#" after it.
-        private func rawEnd(from start: Int, hashes: Int) -> Int? {
+        private mutating func rawEnd(from start: Int, hashes: Int) -> Int? {
             var end = start
+            defer { readAhead += end - start }
             while end < units.count {
                 if units[end] == .quote, (1...hashes).allSatisfy({ unit(end + $0) == .hash }) { return end + 1 + hashes }
                 end += 1

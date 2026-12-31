@@ -243,47 +243,39 @@ final class SyntaxHighlightTests: XCTestCase {
         XCTAssertEqual(SyntaxHighlight.spans(in: "", language: "swift"), [])
     }
 
-    // MARK: - Speed
+    // MARK: - One pass
 
-    /// Code inside a string that never closes, opened again and again: on
-    /// each line, and on one. Looked for from each, it took seconds here.
-    func testInterpolationsNeverClosedAreReadOnce() {
-        let start = "import Foundation\nlet a = 1\n"
-        let hostile = [
-            "lines": start + String(repeating: "\")\\(\n", count: 40_000),
-            "one line": start + "\"" + String(repeating: "\\(", count: 80_000),
-            "strings on one line": start + String(repeating: "\"\\(\" ", count: 40_000),
-            "template": start + "`" + String(repeating: "${ ", count: 50_000),
-            "templates": start + String(repeating: "`${` \n", count: 30_000)
-        ]
-        for (name, text) in hostile {
-            for language in ["swift", "js", nil] {
-                let began = ContinuousClock.now
-                var lexer = SyntaxHighlight.Lexer(text, language: language)
-                _ = lexer.spans(upTo: 4_000)
-                assertWellFormed(lexer.spans(upTo: .max), length: (text as NSString).length, name)
-                let took = ContinuousClock.now - began
-                XCTAssertLessThan(took, .seconds(1), "\(name) in \(language ?? "none"): \(took)")
-            }
+    /// Reads `text` as the preview does, its start then the rest, and
+    /// checks how much was read ahead: a count, the same on a busy Mac.
+    private func assertReadInOnePass(_ text: String, _ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        let length = (text as NSString).length
+        for language in ["swift", "js", "sh", "sql", nil] {
+            let note = "\(name) in \(language ?? "none")"
+            var lexer = SyntaxHighlight.Lexer(text, language: language)
+            assertWellFormed(lexer.spans(upTo: 4_000), length: 4_000, note, file: file, line: line)
+            assertWellFormed(lexer.spans(upTo: .max), length: length, note, file: file, line: line)
+            // Each kind of string is looked for to the text's end once at most.
+            XCTAssertLessThan(lexer.readAhead, 5 * length, note, file: file, line: line)
         }
     }
 
-    /// Tests run unoptimized: the bound is far over the 0.1 ms a preview's
-    /// first 4,000 characters are read in once optimized, and catches a
-    /// reading that is no longer in one pass.
-    func testLongTextsReadInOnePass() {
-        let line = "    let value = compute(name: \"Camille\", count: 42) // a note\n"
-        let long = String(repeating: line, count: 60_000 / line.count)
+    /// Code inside a string that never closes, opened again and again, on
+    /// each line or on one: looked for from each, a preview waited 200 ms.
+    func testInterpolationsNeverClosedAreReadOnce() {
+        let start = "import Foundation\nlet a = 1\n"
+        assertReadInOnePass(start + String(repeating: "\")\\(\n", count: 5_000), "lines")
+        assertReadInOnePass(start + "\"" + String(repeating: "\\(", count: 10_000), "one line")
+        assertReadInOnePass(start + String(repeating: "\"\\(\" ", count: 4_000), "strings on one line")
+        assertReadInOnePass(start + "`" + String(repeating: "${ ", count: 7_000), "template")
+        assertReadInOnePass(start + String(repeating: "`${` \n", count: 4_000), "templates")
+    }
+
+    func testLongTextsAreReadOnce() {
+        let line = "    let value = compute(name: \"Camille \\(id)\", count: 42) // a note\n"
+        assertReadInOnePass(String(repeating: line, count: 400), "code")
         // Each opens, thousands of times, what never closes.
-        let hostile = ["`${ \n", "#\"a \n", "'\\", "\"\\(", "#", "\"\"\" \\", "/*", "<'a ", "$( \"\\\"", "((((", "a:  "].map {
-            String(repeating: $0, count: 30_000 / $0.count)
-        }
-        for text in [long] + hostile {
-            for language in ["swift", "sh", nil] {
-                let start = ContinuousClock.now
-                assertWellFormed(SyntaxHighlight.spans(in: text, language: language), length: (text as NSString).length)
-                XCTAssertLessThan(ContinuousClock.now - start, .seconds(2), "\(text.prefix(6)) in \(language ?? "none")")
-            }
+        for text in ["`${ \n", "#\"a \n", "'\\", "\"\\(", "#", "\"\"\" \\", "/*", "<'a ", "$( \"\\\"", "((((", "a:  "] {
+            assertReadInOnePass(String(repeating: text, count: 20_000 / text.count), text)
         }
     }
 }
