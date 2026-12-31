@@ -1,43 +1,24 @@
 import CoreGraphics
+import Foundation
 import SkilliCore
+import os
 
-/// Session-level keyboard event tap on the main run loop.
-///
-/// The callback runs for every key press system-wide, so the handler must stay
-/// tiny: decide, maybe edit flags, return. Anything slower is dispatched.
-/// macOS disables taps whose callbacks are slow; we re-enable on the spot.
+/// One session per installation. The thread retains its session (including
+/// the callback refcon) until the source has been removed. No callback
+/// waits for AppKit or runs on its executor.
 @MainActor
 final class EventTap {
-    enum Verdict {
-        case pass
-        case swallow
-    }
-
-    typealias Handler = @MainActor (CGEventType, CGEvent) -> Verdict
-
+    enum Verdict { case pass, swallow }
+    typealias Handler = @Sendable (CGEventTapProxy, CGEventType, CGEvent) -> Verdict
     private let handler: Handler
-    private var port: CFMachPort?
-    private var source: CFRunLoopSource?
-
-    init(handler: @escaping Handler) {
-        self.handler = handler
-    }
-
-    var isRunning: Bool {
-        guard let port else { return false }
-        return CGEvent.tapIsEnabled(tap: port)
-    }
-
-    /// Made and not stopped, running or disabled by macOS.
-    var isInstalled: Bool { port != nil }
-
-    /// How many times macOS disabled the tap because skil.li answered too
-    /// late (the main thread busy): the key in flight then went past it.
-    private(set) var timeouts = 0
-
-    /// Accessibility gone while the tap runs (a tap-disabled event and no
-    /// permission behind it): the owner stops it and says so.
+    private var session: TapSession?
+    private let timeoutCount = OSAllocatedUnfairLock(initialState: 0)
     var onAccessLost: (() -> Void)?
+
+    init(handler: @escaping Handler) { self.handler = handler }
+    var isRunning: Bool { session?.isRunning == true }
+    var isInstalled: Bool { session != nil }
+    var timeouts: Int { timeoutCount.withLock { $0 } }
 
     /// Whether macOS lets skil.li tap the keyboard now: a tap made and
     /// dropped at once, listening to nothing. WindowServer asks tccd each
@@ -45,7 +26,7 @@ final class EventTap {
     /// in-process cache that can keep the old value after a change (AltTab,
     /// measured on macOS 27). Without Accessibility it is nil (checked over
     /// SSH, 2026-11-04).
-    static func isPermitted() -> Bool {
+    nonisolated static func isPermitted() -> Bool {
         guard let probe = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .tailAppendEventTap,
@@ -59,87 +40,119 @@ final class EventTap {
         return true
     }
 
-    /// Returns `false` until the user grants Accessibility.
     func start() -> Bool {
-        if port != nil { return true }
-
-        let mask = CGEventMask(1 << CGEventType.keyDown.rawValue)
-            | CGEventMask(1 << CGEventType.keyUp.rawValue)
-        let refcon = Unmanaged.passUnretained(self).toOpaque()
-        guard let port = CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
-            options: .defaultTap,
-            eventsOfInterest: mask,
-            callback: skilliEventTapCallback,
-            userInfo: refcon
-        ) else {
-            return false
+        guard session == nil else { return true }
+        let next = TapSession(handler: handler, timeouts: timeoutCount) { [weak self] lost in
+            if self?.session === lost { self?.onAccessLost?() }
         }
-
-        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0)
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        CGEvent.tapEnable(tap: port, enable: true)
-        self.port = port
-        self.source = source
+        guard next.start() else { return false }
+        session = next
         return true
     }
 
-    /// Removed from the run loop and invalidated: a tap left in place after
-    /// Accessibility is gone can hang every app's keyboard and mouse
-    /// (Apple Developer Forums 844416, macOS 15 to 27).
+    func stop() {
+        session?.stop()
+        session = nil
+    }
+
+    isolated deinit { session?.stop() }
+}
+
+/// The port is assigned once, before Thread.start, and never replaced.
+/// The worker publishes its run loop once, before signalling started. Stop
+/// joins only this worker, whose only communication with main is async.
+private final class TapSession: @unchecked Sendable {
+    private let handler: EventTap.Handler
+    private let timeouts: OSAllocatedUnfairLock<Int>
+    private let accessLost: @MainActor @Sendable (TapSession) -> Void
+    private var port: CFMachPort?
+    private var loop: CFRunLoop?
+    private let started = DispatchSemaphore(value: 0)
+    private let finished = DispatchSemaphore(value: 0)
+
+    init(handler: @escaping EventTap.Handler, timeouts: OSAllocatedUnfairLock<Int>,
+         accessLost: @escaping @MainActor @Sendable (TapSession) -> Void) {
+        self.handler = handler
+        self.timeouts = timeouts
+        self.accessLost = accessLost
+    }
+
+    var isRunning: Bool { port.map { CGEvent.tapIsEnabled(tap: $0) } ?? false }
+
+    func start() -> Bool {
+        let types: [CGEventType] = [.keyDown, .keyUp, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
+        guard let port = CGEvent.tapCreate(
+            tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+            eventsOfInterest: mask, callback: skilliEventTapCallback,
+            userInfo: Unmanaged.passUnretained(self).toOpaque()
+        ) else { return false }
+        self.port = port
+        let thread = Thread { [self] in run() }
+        thread.name = "skil.li keyboard"
+        thread.qualityOfService = .userInteractive
+        thread.start()
+        started.wait()
+        guard loop != nil else {
+            CFMachPortInvalidate(port)
+            return false
+        }
+        return true
+    }
+
+    private func run() {
+        defer { finished.signal() }
+        guard let port, let source = CFMachPortCreateRunLoopSource(nil, port, 0) else {
+            started.signal()
+            return
+        }
+        let loop = CFRunLoopGetCurrent()
+        CFRunLoopAddSource(loop, source, .defaultMode)
+        self.loop = loop
+        started.signal()
+        defer { CFRunLoopRemoveSource(loop, source, .defaultMode) }
+        while CFMachPortIsValid(port) {
+            autoreleasepool {
+                _ = CFRunLoopRunInMode(.defaultMode, 3600, true)
+            }
+        }
+    }
+
     func stop() {
         guard let port else { return }
         CGEvent.tapEnable(tap: port, enable: false)
-        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         CFMachPortInvalidate(port)
-        self.port = nil
-        source = nil
+        if let loop {
+            CFRunLoopPerformBlock(loop, CFRunLoopMode.defaultMode.rawValue) { CFRunLoopStop(CFRunLoopGetCurrent()) }
+            CFRunLoopWakeUp(loop)
+        }
+        finished.wait()
     }
 
-    /// Returns `true` to swallow the event.
-    fileprivate func process(_ type: CGEventType, _ event: CGEvent) -> Bool {
-        switch type {
-        case .tapDisabledByTimeout, .tapDisabledByUserInput:
-            // Without Accessibility macOS keeps disabling it: re-enabled only
-            // while the permission is there, else stopped, out of the callback.
-            guard Self.isPermitted() else {
+    func process(_ proxy: CGEventTapProxy, _ type: CGEventType, _ event: CGEvent) -> Bool {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if type == .tapDisabledByTimeout { timeouts.withLock { $0 += 1 } }
+            _ = handler(proxy, type, event)
+            guard EventTap.isPermitted() else {
                 Log.input.error("Event tap was disabled (\(type.rawValue)) and Accessibility is gone")
-                DispatchQueue.main.async { [weak self] in self?.onAccessLost?() }
+                onKeyboardRunLoop { [self] in accessLost(self) }
                 return false
             }
-            if let port {
-                CGEvent.tapEnable(tap: port, enable: true)
-            }
-            if type == .tapDisabledByTimeout { timeouts += 1 }
+            if let port, CFMachPortIsValid(port) { CGEvent.tapEnable(tap: port, enable: true) }
             Log.input.error("Event tap was disabled (\(type.rawValue)); re-enabled")
             return false
-        default:
-            break
         }
-
-        // Our own synthetic ⌘C / ⌘V / Escape must reach the target app as-is.
-        if event.getIntegerValueField(.eventSourceUserData) == SyntheticKeys.marker {
-            return false
-        }
-        return handler(type, event) == .swallow
+        guard event.getIntegerValueField(.eventSourceUserData) != SyntheticKeys.marker else { return false }
+        return handler(proxy, type, event) == .swallow
     }
 }
 
 private func skilliEventTapCallback(
-    proxy: CGEventTapProxy,
-    type: CGEventType,
-    event: CGEvent,
-    refcon: UnsafeMutableRawPointer?
+    proxy: CGEventTapProxy, type: CGEventType, event: CGEvent, refcon: UnsafeMutableRawPointer?
 ) -> Unmanaged<CGEvent>? {
     guard let refcon else { return Unmanaged.passUnretained(event) }
-    let tap = Unmanaged<EventTap>.fromOpaque(refcon).takeUnretainedValue()
-    // The tap's run loop source is on the main run loop.
-    nonisolated(unsafe) let event = event
-    let swallow = MainActor.assumeIsolated {
-        tap.process(type, event)
-    }
-    return swallow ? nil : Unmanaged.passUnretained(event)
+    let session = Unmanaged<TapSession>.fromOpaque(refcon).takeUnretainedValue()
+    return session.process(proxy, type, event) ? nil : Unmanaged.passUnretained(event)
 }
 
 /// The permission probe's: it listens to nothing and is dropped at once.
@@ -165,4 +178,14 @@ extension Modifiers {
 
 extension CGEventFlags {
     static let hyper: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift]
+}
+
+/// Common modes include AppKit's modal panel loop. Enqueue only, even when
+/// an action is presenting a dialog from another keyboard effect.
+nonisolated func onKeyboardRunLoop(_ body: @escaping @MainActor @Sendable () -> Void) {
+    let loop = CFRunLoopGetMain()
+    CFRunLoopPerformBlock(loop, CFRunLoopMode.commonModes.rawValue) {
+        MainActor.assumeIsolated { body() }
+    }
+    CFRunLoopWakeUp(loop)
 }

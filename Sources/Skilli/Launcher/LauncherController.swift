@@ -776,6 +776,10 @@ final class LauncherController: NSObject {
     }
 
     var isVisible: Bool { panel.isVisible }
+    var onTypingWindowChange: ((Int?) -> Void)?
+    // A nonactivating panel can accept direct delivery through its editor
+    // even while the window server still names the previous app as key.
+    var readyForTyping: Bool { panel.isVisible && (panel.isKeyWindow || searchField.currentEditor() != nil) }
     var topResultName: String? { results.first?.title }
     /// Self-test hook: the icon the top result row shows.
     var topResultIcon: NSImage? {
@@ -918,7 +922,6 @@ final class LauncherController: NSObject {
     func toggle(into link: Quicklink, triggeredAt: ContinuousClock.Instant) {
         guard link.takesQuery, !link.keyword.isEmpty else {
             if isVisible { hide() }
-            // Out of the event tap: opening may ask the browser for its tabs.
             DispatchQueue.main.async { [weak self] in
                 guard let url = link.address(for: "") else { return }
                 self?.onQuicklinkUsed?(link.id)
@@ -1001,6 +1004,7 @@ final class LauncherController: NSObject {
         }
         let orderStart = ContinuousClock.now
         panel.makeKeyAndOrderFront(nil)
+        onTypingWindowChange?(panel.isVisible ? panel.windowNumber : nil)
         panel.makeFirstResponder(searchField)
         // The history kept from last time entered its mode before the
         // panel was up.
@@ -1107,6 +1111,7 @@ final class LauncherController: NSObject {
         closeActions()
         clearNote()
         panel.orderOut(nil)
+        onTypingWindowChange?(nil)
         awakeTicks?.invalidate()
         awakeTicks = nil
         if wasVisible { onClosed?() }
@@ -4056,8 +4061,8 @@ final class LauncherController: NSObject {
     // MARK: - Aliases
 
     /// The mode a command turns the launcher into, if it does. Read in
-    /// the event tap too: a shortcut into a mode runs inline
-    /// (`SkilliAction.runsInline`).
+    /// the event tap too: a shortcut into a mode reserves typing
+    /// (`SkilliAction.mayOpenLauncher`).
     nonisolated static func mode(for id: LauncherCommand.ID) -> Mode? {
         switch id {
         case .killProcess: .kill
@@ -5390,6 +5395,7 @@ extension LauncherController: NSTableViewDataSource, NSTableViewDelegate {
         // Mac; beside the old frame it always was).
         clipDragOrigin = panel.frame.origin
         panel.orderOut(nil)
+        onTypingWindowChange?(nil)
         panel.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
     }
 
@@ -5408,6 +5414,7 @@ extension LauncherController: NSTableViewDataSource, NSTableViewDelegate {
         if let clipDragOrigin { panel.setFrameOrigin(clipDragOrigin) }
         clipDragOrigin = nil
         panel.makeKeyAndOrderFront(nil)
+        onTypingWindowChange?(panel.isVisible ? panel.windowNumber : nil)
         panel.makeFirstResponder(searchField)
         if operation != [] { hide() }
         panel.alphaValue = 1

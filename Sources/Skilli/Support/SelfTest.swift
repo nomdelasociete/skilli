@@ -618,11 +618,13 @@ final class SelfTest {
         if scope == .keyboard {
             window.center()
             return await finish(after: [
+                keyTapFollowsAccessibility,
                 cleanKeyboardBlocksKeys,
                 showDesktopMovesWindowsAside,
                 unboundHyperPassesThrough,
                 hyperReleasedAfterSecureInput,
                 launcherHotkeyAndSearch,
+                summonWhileMainIsBusy,
                 launcherHotkeyToggles,
                 launcherFromPasswordField
             ])
@@ -1014,6 +1016,7 @@ final class SelfTest {
             sequenceCancelSwallowsKey,
             sequenceTimesOut,
             launcherHotkeyAndSearch,
+            summonWhileMainIsBusy,
             launcherHotkeyToggles,
             cleanShotRouting,
             cleanShotFromLauncher,
@@ -1479,6 +1482,55 @@ final class SelfTest {
             "top result \"\(context.launcher.topResultName ?? "none")\", keys leaked to previous window: \(leaked), closed: \(closed != nil)",
             shown?.milliseconds
         )
+    }
+
+    /// One burst while main cannot service its queue. Hold longer than
+    /// the tap timeout, but shorter than the launcher's soft deadline.
+    private func summonWhileMainIsBusy() async {
+        guard await focusRecorder() else { return }
+        let timeouts = context.router.tapTimeouts
+        func summon() {
+            postKey(Self.ownTriggerKeyCode, down: true)
+            postKey(CGKeyCode(kVK_Space), down: true)
+            postKey(CGKeyCode(kVK_Space), down: false)
+            postKey(Self.ownTriggerKeyCode, down: false)
+        }
+        func burst(holdingMain seconds: TimeInterval, cancel: Bool = false) {
+            summon()
+            for letter in "saf" {
+                guard let code = keyCode(letter) else { continue }
+                postKey(code, down: true)
+                postKey(code, down: false)
+            }
+            if cancel { summon() }
+            Thread.sleep(forTimeInterval: seconds)
+        }
+        burst(holdingMain: 0.65)
+        let arrived = await waitUntil(timeout: 2) {
+            self.context.launcher.isVisible && self.context.launcher.query == "saf"
+        } != nil
+        context.launcher.hide()
+        await pause(100)
+        let leaked = recorder.events.contains { !$0.characters.isEmpty && "saf".contains($0.characters) }
+        let disabled = context.router.tapTimeouts - timeouts
+        record("Summon and type while main is busy for 650 ms", arrived && !leaked && disabled == 0,
+               "in order: \(arrived), leaked: \(leaked), tap timeouts: \(disabled)", nil)
+
+        guard await focusRecorder() else { return }
+        burst(holdingMain: 0.2, cancel: true)
+        await pause(150)
+        record("Second summon while opening discards typing", !context.launcher.isVisible && recorder.events.isEmpty,
+               "visible: \(context.launcher.isVisible), keys in previous window: \(recorder.events.count)", nil)
+        context.launcher.hide()
+
+        guard await focusRecorder() else { return }
+        burst(holdingMain: 1.25)
+        _ = await waitUntil(timeout: 1) { self.recorder.events.count >= 3 }
+        await pause(100)
+        let returned = recorder.events.map(\.characters).joined() == "saf"
+        record("Summon deadline returns typing once in order", returned && !context.launcher.isVisible,
+               "returned in order: \(returned), visible: \(context.launcher.isVisible)", nil)
+        context.launcher.hide()
     }
 
     /// The real Caps Lock path (through Raycast's Hyper Key here).
@@ -3994,20 +4046,18 @@ final class SelfTest {
         )
     }
 
-    /// Spotlight's ⌘Space on (the reader swapped: macOS's settings are
-    /// never changed here): recording ⌘Space, or ⌘Space Space, for the
-    /// launcher is refused, naming Spotlight and where to turn it off, a
-    /// button to its settings under the row; turned off, the same keys
-    /// record at once; on again, General says the launcher shares them.
+    /// The launcher may replace Spotlight's ⌘Space. Use Finder's search
+    /// shortcut in the same section to exercise refusal and release,
+    /// swapping the reader without changing macOS settings.
     private func macOSShortcutsRefusedThenFreed() async {
-        let name = "macOS's shortcuts refused: ⌘Space while Spotlight has it (and ⌘Space Space), recorded once turned off, said when on again"
+        let name = "macOS's shortcuts refused: ⌥⌘Space while Finder has it (and ⌥⌘Space Space), recorded once turned off, said when on again"
         let store = context.shortcuts
         guard let launcher = store.launcherEntry?.id else {
             record(name, false, "no launcher entry", nil)
             return
         }
-        let spotlightOn: [String: Any] = ["64": ["enabled": true, "value": ["parameters": [32, 49, 1_048_576], "type": "standard"]]]
-        let spotlightOff: [String: Any] = ["64": ["enabled": false, "value": ["parameters": [32, 49, 1_048_576], "type": "standard"]]]
+        let finderOn: [String: Any] = ["65": ["enabled": true, "value": ["parameters": [32, 49, 1_572_864], "type": "standard"]]]
+        let finderOff: [String: Any] = ["65": ["enabled": false, "value": ["parameters": [32, 49, 1_572_864], "type": "standard"]]]
         let saved = store.readSystemHotKeys
         defer {
             store.readSystemHotKeys = saved
@@ -4018,15 +4068,15 @@ final class SelfTest {
         func recorded(chain: Bool) async -> (keys: String?, refusal: ShortcutStore.Refusal?) {
             guard await focusRecorder() else { return (nil, nil) }
             store.beginRecording(launcher)
-            await pressHolding(.maskCommand, keys: chain ? [space, space] : [space])
+            await pressHolding([.maskAlternate, .maskCommand], keys: chain ? [space, space] : [space])
             _ = await waitUntil(timeout: 3) { store.recordingID == nil }
             return (keys(launcher), store.lastError)
         }
 
-        store.readSystemHotKeys = { spotlightOn }
+        store.readSystemHotKeys = { finderOn }
         let single = await recorded(chain: false)
         let chained = await recorded(chain: true)
-        let message = "Used by macOS: Show Spotlight search. Turn it off in System Settings → Keyboard → Keyboard Shortcuts… → Spotlight."
+        let message = "Used by macOS: Show Finder search window. Turn it off in System Settings → Keyboard → Keyboard Shortcuts… → Spotlight."
         let refused = single.refusal?.message == message && single.refusal?.keyboardSection == "Spotlight"
             && chained.refusal?.message == message && single.keys == "hyper+space" && chained.keys == "hyper+space"
         // Settings → Keys says it under the launcher's row, the way out beside.
@@ -4053,16 +4103,16 @@ final class SelfTest {
         }
         await closeSettings()
 
-        store.readSystemHotKeys = { spotlightOff }
+        store.readSystemHotKeys = { finderOff }
         let freed = await recorded(chain: false)
         guard await focusRecorder() else { return }
-        await pressHolding(.maskCommand, keys: [space])
+        await pressHolding([.maskAlternate, .maskCommand], keys: [space])
         let opens = await waitUntil(timeout: 1) { self.context.launcher.isVisible } != nil
         await pressKey(nil, code: CGKeyCode(kVK_Escape))
         _ = await waitUntil(timeout: 1) { !self.context.launcher.isVisible }
 
         // Turned on again in System Settings: Settings says it as it opens.
-        store.readSystemHotKeys = { spotlightOn }
+        store.readSystemHotKeys = { finderOn }
         context.settings.show(pane: .general)
         await pause(500)
         let warning = store.warnings[launcher]
@@ -4071,9 +4121,9 @@ final class SelfTest {
 
         record(
             name,
-            refused && button && keyboardOpened && freed.keys == "cmd+space" && freed.refusal == nil && opens
-                && warning?.message.hasPrefix("macOS's Show Spotlight search has these keys too") == true && warning?.keyboardSection == "Spotlight",
-            "on: ⌘Space refused (\(single.refusal?.message ?? "not refused")), ⌘Space Space refused \(chained.refusal != nil), keys kept \(single.keys ?? "none"), Open Keyboard Settings shown \(button), opens Keyboard \(keyboardOpened); off: saved \(freed.keys ?? "none"), opens the launcher \(opens); on again: \(warning?.message ?? "nothing said")",
+            refused && button && keyboardOpened && freed.keys == "opt+cmd+space" && freed.refusal == nil && opens
+                && warning?.message.hasPrefix("macOS's Show Finder search window has these keys too") == true && warning?.keyboardSection == "Spotlight",
+            "on: ⌥⌘Space refused (\(single.refusal?.message ?? "not refused")), ⌥⌘Space Space refused \(chained.refusal != nil), keys kept \(single.keys ?? "none"), Open Keyboard Settings shown \(button), opens Keyboard \(keyboardOpened); off: saved \(freed.keys ?? "none"), opens the launcher \(opens); on again: \(warning?.message ?? "nothing said")",
             nil
         )
     }
@@ -8224,7 +8274,7 @@ final class SelfTest {
     }
 
     /// Keys typed in the card's answer line, here a follow-up under a long
-    /// answer: handled inside the event tap in well under 2 ms (Release),
+    /// answer: handled on the main queue in well under 2 ms (Release),
     /// the caret right after the last letter.
     private func cardTypesFast() async {
         let name = "Typing speed: keys in the card's answer line, caret right after the text"
@@ -12662,8 +12712,8 @@ final class SelfTest {
         let saved: [String: SkilliAction] = ["clipboard.history": .clipboardHistory, "emoji.search": .searchEmoji, "settings.open": .openSettings,
                                              "menus.search": .searchMenus, "gifs.search": .searchGIFs, "clipboard.sequence": .pasteInSequence]
         for (id, action) in saved where SkilliAction(id: id) != action { problems.append("“\(id)” no longer loads") }
-        if !SkilliAction.launcherCommand(.searchSnippets).runsInline || SkilliAction.launcherCommand(.quit).runsInline {
-            problems.append("only what opens the launcher runs inline")
+        if !SkilliAction.launcherCommand(.searchSnippets).mayOpenLauncher || SkilliAction.launcherCommand(.quit).mayOpenLauncher {
+            problems.append("only what opens the launcher reserves typing")
         }
 
         // ⌘K → Set Shortcut… on Search Snippets: the card asks, the next keys are it.
@@ -14563,7 +14613,7 @@ final class SelfTest {
     private func keyTapFollowsAccessibility() {
         let name = "Key tap follows Accessibility: read from WindowServer; a tap stopped is gone and is made again"
         let permitted = EventTap.isPermitted()
-        let tap = EventTap { _, _ in .pass }
+        let tap = EventTap { _, _, _ in .pass }
         let started = tap.start()
         let running = tap.isRunning && tap.isInstalled
         tap.stop()

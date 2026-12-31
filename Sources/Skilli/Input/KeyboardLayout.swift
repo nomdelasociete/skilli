@@ -7,7 +7,8 @@ import SkilliCore
 /// types "u". Rebuilt when the user switches input source.
 @MainActor
 final class KeyboardLayout {
-    private var keysByCode: [CGKeyCode: Key] = [:]
+    var onRebuild: (([CGKeyCode: Key]) -> Void)?
+    private(set) var keysByCode: [CGKeyCode: Key] = [:]
     private var codesByKey: [Key: CGKeyCode] = [:]
     /// The layout `rebuild` read: the user's own while held.
     private var layoutData: Data?
@@ -114,6 +115,7 @@ final class KeyboardLayout {
             }
         }
         keysByCode = keys
+        onRebuild?(keys)
     }
 
     /// The keys that type `character` on the user's own layout, with at

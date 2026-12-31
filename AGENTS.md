@@ -340,7 +340,7 @@ SkilliMain (@main, accessory app)
   └── AppDelegate
         ├── HyperKeyRemapper      # Caps Lock → F-key plan (hidutil)
         ├── KeyRouter             # tap → Hyper state → chords → BindingEngine
-        │     ├── EventTap        # CGEventTap on the main run loop
+        │     ├── EventTap        # CGEventTap on its own run loop
         │     ├── KeyboardLayout  # key code ⇄ character for the active layout
         │     └── LeaderOverlay   # which-key hints while a sequence is pending
         ├── ActionRunner          # SkilliAction → launcher / selection / URL
@@ -366,7 +366,7 @@ SkilliCore (framework + SwiftPM library, no AppKit)
 
 | Path | Role |
 |------|------|
-| `Sources/Skilli/Input/KeyRouter.swift` | All key handling decisions; swallow/pass rules |
+| `Sources/Skilli/Input/KeyRouter.swift` | Main run loop effects; `SkilliCore/TapRouting.swift` decides swallow/pass under lock |
 | `Sources/Skilli/Input/EventTap.swift` | Tap lifecycle, re-enable on timeout, synthetic-event bypass |
 | `Sources/Skilli/Input/HyperKeyRemapper.swift` | Coexistence with other Hyper tools |
 | `Sources/Skilli/Input/KeyBindings.swift` | `KeyBindings` (the command macOS's key bindings give a key), `LineEditor` (a line skil.li draws, edited as a text field) |
@@ -414,7 +414,7 @@ nobody is using — it flashed on a developer's screen, 2026-10-16):
 | Show launcher (warm) | < 10 ms median, < 16 ms p95 | 6.9–7.2 ms / 10–11 ms (mini) |
 | Keystroke → list redrawn | < 2 ms median | 0.65–0.69 ms, p95 2.1–2.2 ms (mini) |
 | Keystroke, real sources + 3200 contacts (`remote speed`, Release) | < 2 ms median, < 8 ms p95 | 1.1–1.2 ms / 3.0–3.3 ms; first key after opening 3.0 ms (mini) |
-| Key typed in the card (inside the event tap) | < 2 ms p95 | 0.24 ms / 0.35 ms (mini) |
+| Key typed in the card (answer line edit) | < 2 ms p95 | 0.24 ms / 0.35 ms (mini) |
 | Search, 171 apps | < 0.5 ms worst query | 0.003–0.41 ms (mini) |
 | Selection replaced after trigger (AX read) | < 10 ms | 1–4 ms (selftest) |
 | Memory idle / after use | < 25 MB / < 40 MB | 24.3–24.6 MB / 27.8–27.9 MB (mini) |
@@ -440,8 +440,15 @@ per-show work.
 - Icons are downscaled into small bitmaps and cached; never keep the full
   `NSWorkspace` icon (it holds large representations).
 - Heavy work (scans, network, AI) runs off the main thread. The event tap
-  callback only decides and returns; actions are dispatched with `Task`.
-  Exception: opening the launcher runs inline (`SkilliAction.runsInline`).
+  callback decides under the routing lock and queues UI work in the common
+  modes of the main run loop, including modal panels. Never wait for main or
+  call AppKit under the lock. The launcher has one second to claim a key
+  during a slow draw. Other UI decisions have 250 ms. On timeout replay
+  unclaimed keys in order, holding later keys until the tap
+  sees the replay marker or its safety timer fires.
+  Before opening the launcher (`SkilliAction.mayOpenLauncher`), reserve
+  typing in `SummonKeyBuffer` until the editor is ready. A second summon
+  cancels it. A timeout, outside click or disabled tap returns it to macOS.
 - While the launcher is visible, the router hands every unbound key straight
   to its search field editor (`LauncherController.deliver`). The launcher
   opens from a hotkey our tap consumed, so macOS may leave keyboard focus on
@@ -474,7 +481,7 @@ per-show work.
   90 → 420–550 µs a key on the mini).
 - Rows are filled in place (`showRows`); `reloadData` on a keystroke threw
   every row view away and built them again (most of a key's time).
-- A key typed in the card is handled inside the event tap: it only updates
+- A key typed in the card is handled on the main thread. It only updates
   the answer line (`AIPopover.ask` fast path), never lays the card out again.
   Its caret keys too (`LineEditor`, measured on the mini in Release: median
   0.6 ms a key, p95 0.7 ms, bound 2 ms).
@@ -905,7 +912,7 @@ starts from it.
   SkilliCore, unit-tested; the six that had an action keep it and its
   id, ✦C's "clipboard.history": `SkilliAction.command(_:)`): a command
   that turns the launcher into a mode opens it straight in that mode
-  (`LauncherController.mode(for:)`, `toggle(into:)`, inline in the tap;
+  (`LauncherController.mode(for:)`, `toggle(into:)`, with typing reserved by the tap,
   again closes it), the others do what their row does (`AppDelegate.run`).
   `.snippet` ("snippet:<file id>") types it in the app in front, as ↩ on
   its row; `.quicklink` ("quicklink:<id>") opens the launcher with its

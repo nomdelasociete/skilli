@@ -75,6 +75,12 @@ final class AIPopover {
 
     private(set) var phase: Phase = .done
     var isVisible: Bool { panel.isVisible }
+    var onVisibilityChange: ((Bool) -> Void)?
+
+    private func showPanel() {
+        panel.orderFrontRegardless()
+        onVisibilityChange?(panel.isVisible)
+    }
     /// Self-test hook: the text shown, without highlighting (struck
     /// deletions included once done).
     var shownText: String { body.string }
@@ -133,7 +139,7 @@ final class AIPopover {
         setBody(NSAttributedString(string: ""))
         setPhase(.streaming, status: "Writing…")
         layout()
-        panel.orderFrontRegardless()
+        showPanel()
     }
 
     /// A question from the command: options as numbered chips with
@@ -224,7 +230,7 @@ final class AIPopover {
         let (yes, no) = verb.map { ($0, "Cancel") } ?? ("Allow", "Deny")
         currentHints = offersAlways ? [(yes, "↩"), ("Always", "⌘↩"), (no, "esc")] : [(yes, "↩"), (no, "esc")]
         layout()
-        if !panel.isVisible { panel.orderFrontRegardless() }
+        if !panel.isVisible { showPanel() }
     }
 
     /// Shows the card for someone outside a command (an agent's question).
@@ -235,7 +241,7 @@ final class AIPopover {
         }
         result = ""
         title.stringValue = text
-        if !panel.isVisible { panel.orderFrontRegardless() }
+        if !panel.isVisible { showPanel() }
     }
 
     /// Self-test hook: the title shown.
@@ -338,11 +344,12 @@ final class AIPopover {
         setPhase(.failed, status: text)
         currentHints = failureHints
         layout()
-        if !panel.isVisible { panel.orderFrontRegardless() }
+        if !panel.isVisible { showPanel() }
     }
 
     func hide() {
         panel.orderOut(nil)
+        onVisibilityChange?(false)
         panel.ignoresMouseEvents = true
         // Whatever shows next without `show` (an agent's card) is SI's.
         setSymbol("sparkles")
@@ -389,7 +396,7 @@ final class AIPopover {
         setPhase(.done, status: text)
         currentHints = customHints
         layout()
-        if !panel.isVisible { panel.orderFrontRegardless() }
+        if !panel.isVisible { showPanel() }
     }
 
     /// Self-test hook: the purpose-made view shown, if any.
