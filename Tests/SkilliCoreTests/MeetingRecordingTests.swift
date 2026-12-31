@@ -274,6 +274,55 @@ final class TrackTimelineTests: XCTestCase {
         XCTAssertEqual(timeline.place(sampleTime: 90_000, hostTime: 10.1, frames: 10), [.frames(0..<10)])
     }
 
+    func testBackwardSampleClockStepKeepsLiveAudio() {
+        var timeline = TrackTimeline(rate: 100, start: 10)
+        _ = feed(&timeline, sampleTime: 0, hostTime: 10, buffers: 50, size: 10)
+        // The sample clock stepped back 4.9 seconds. The host clock kept going.
+        let live = feed(&timeline, sampleTime: 10, hostTime: 15, buffers: 100, size: 10)
+        XCTAssertEqual(live, Array(repeating: .frames(0..<10), count: 100))
+        XCTAssertEqual(timeline.written, 1500)
+    }
+
+    func testDuplicateMoreThanFiveSecondsLateCannotInsertSilence() {
+        var timeline = TrackTimeline(rate: 100, start: 10)
+        _ = feed(&timeline, sampleTime: 0, hostTime: 10, buffers: 60, size: 10)
+        XCTAssertEqual(timeline.place(sampleTime: 0, hostTime: 10, frames: 10), [])
+        // A timing difference that the device clock would normally absorb
+        // must not turn into a gap after a stale buffer.
+        XCTAssertEqual(timeline.place(sampleTime: 600, hostTime: 16.02, frames: 10), [.frames(0..<10)])
+        XCTAssertEqual(timeline.written, 610)
+    }
+
+    func testRestartIgnoresOldBuffersAndKeepsOneNewFrameOfAnOverlap() {
+        var timeline = TrackTimeline(rate: 100, start: 10)
+        _ = timeline.place(sampleTime: 100, hostTime: 10, frames: 10)
+        timeline.restarted()
+        XCTAssertEqual(timeline.place(sampleTime: 100, hostTime: 10, frames: 10), [])
+        XCTAssertEqual(timeline.place(sampleTime: 0, hostTime: 10.02, frames: 9), [.frames(8..<9)])
+        XCTAssertEqual(timeline.place(sampleTime: 9, hostTime: 10.11, frames: 1), [.frames(0..<1)])
+        XCTAssertEqual(timeline.written, 12)
+    }
+
+    func testOneContiguousFrameSurvivesHostTimestampJitter() {
+        var timeline = TrackTimeline(rate: 100, start: 10)
+        _ = timeline.place(sampleTime: 0, hostTime: 10, frames: 10)
+        // Two frames early by the host, consecutive on the device.
+        XCTAssertEqual(timeline.place(sampleTime: 10, hostTime: 10.08, frames: 1), [.frames(0..<1)])
+        XCTAssertEqual(timeline.place(sampleTime: 11, hostTime: 10.11, frames: 4), [.frames(0..<4)])
+    }
+
+    func testDuplicateBeforePauseCannotAddResumeJumps() {
+        var timeline = TrackTimeline(rate: 100, start: 10)
+        timeline.pause(at: 10.1)
+        timeline.resume(at: 12)
+        _ = timeline.place(sampleTime: 500, hostTime: 10, frames: 10)
+        _ = timeline.place(sampleTime: 0, hostTime: 12.02, frames: 5)
+        XCTAssertEqual(timeline.resumeJumps, [2])
+        XCTAssertEqual(timeline.place(sampleTime: 500, hostTime: 10, frames: 10), [])
+        XCTAssertEqual(timeline.place(sampleTime: 5, hostTime: 12.07, frames: 1), [.frames(0..<1)])
+        XCTAssertEqual(timeline.resumeJumps, [2])
+    }
+
     func testNothingAfterTheStop() {
         var timeline = TrackTimeline(rate: 100, start: 10)
         timeline.finish(at: 10.15)

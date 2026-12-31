@@ -10,6 +10,9 @@ import SQLite3
 ///
 /// Calls are short and serialized by a lock: the launcher searches on the
 /// main thread (well under a millisecond), OCR writes from a background one.
+///
+/// Linked into SkilliCoreTests through ClipboardSupport. Beyond Foundation,
+/// keep dependencies limited to SkilliCore, SQLite3 and Log.
 final class ClipboardStore: @unchecked Sendable {
     struct Item: Identifiable, Equatable, Sendable {
         enum Kind: String, Sendable {
@@ -98,6 +101,8 @@ final class ClipboardStore: @unchecked Sendable {
             .appendingPathComponent("skil.li/Clipboard", isDirectory: true)
     }
 
+    /// With `inMemory: true` only SQLite lives in memory. Images and link
+    /// previews still use `folder`, so tests supply a temporary directory.
     init(folder: URL, inMemory: Bool = false) throws {
         self.folder = folder
         let manager = FileManager.default

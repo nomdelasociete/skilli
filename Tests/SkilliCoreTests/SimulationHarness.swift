@@ -36,12 +36,16 @@ struct Simulation {
     }
 
     /// Try every starting offset, including overlapping blocks. Restart at
-    /// full width after each success. At exit no contiguous deletion works.
+    /// full width after each success. For very long traces return the best
+    /// nonempty witness so far after 5,000 replays.
     func shrink(_ trace: String, preserving label: String) -> String {
+        var remaining = 5_000
         var bytes = Array(trace.utf8)
-        restart: while !bytes.isEmpty {
-            for size in (1...bytes.count).reversed() {
+        restart: while bytes.count > 1 {
+            for size in (1..<bytes.count).reversed() {
                 for start in 0...(bytes.count - size) {
+                    if remaining == 0 { break restart }
+                    remaining -= 1
                     var candidate = bytes
                     candidate.removeSubrange(start..<(start + size))
                     let shorter = String(decoding: candidate, as: UTF8.self)
@@ -57,7 +61,7 @@ struct Simulation {
     }
 
     func accepts(_ trace: String) -> Bool {
-        trace.allSatisfy { $0.isASCII && alphabet.contains($0) }
+        !trace.isEmpty && trace.allSatisfy { $0.isASCII && alphabet.contains($0) }
     }
 
     func run(seed: UInt64, cases: Int, steps: Int, replay: String?) {
@@ -94,6 +98,7 @@ final class SimulationTests: XCTestCase {
             return XCTFail("Expected an unsigned simulation seed and positive case and step counts")
         }
         let replay = env["SKILLI_SIM_REPLAY"]
+        if replay == "" { return XCTFail("SKILLI_SIM_REPLAY must contain at least one opcode") }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
         let lanes: [Simulation] = [.keyboard, try .clipboard(in: folder), .launcher, .recorder]
@@ -104,6 +109,18 @@ final class SimulationTests: XCTestCase {
         for lane in matching {
             lane.run(seed: seed, cases: cases, steps: steps, replay: replay)
         }
+    }
+
+    func testShrinkingStopsAtTheReplayBudget() {
+        let trace = String(repeating: "a", count: 101)
+        var evaluations = 0
+        let lane = Simulation(name: "budget", alphabet: "a", probes: []) { candidate in
+            evaluations += 1
+            return candidate == trace ? "all required" : nil
+        }
+        XCTAssertFalse(lane.accepts(""))
+        XCTAssertEqual(lane.shrink(trace, preserving: "all required"), trace)
+        XCTAssertEqual(evaluations, 5_000)
     }
 
     func testShrinkingPreservesTheFirstFailure() throws {

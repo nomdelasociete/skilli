@@ -36,7 +36,8 @@ final class TimerRequestTests: XCTestCase {
     }
 
     func testUnrepresentableDurationsAreRejected() {
-        for value in ["\(Int.max)h", String(Int.max), "1h\(Int.max)", "1m\(Int.max)s", "١:٣٠"] {
+        for value in ["\(Int.max)h", String(Int.max), "1h\(Int.max)", "1m\(Int.max)s", "١:٣٠",
+                      "30 s 99999999999999999999", "10 min ٣٠"] {
             XCTAssertNil(parse("timer " + value), value)
         }
     }
