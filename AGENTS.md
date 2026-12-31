@@ -44,6 +44,7 @@ scheme, menu search, contacts). macOS only.
 ```sh
 ./script/build_and_run.sh test        # swift test — SkilliCore unit tests
 ./script/build_and_run.sh build       # xcodegen + Debug build
+DerivedData.noindex/Build/Products/Debug/Skilli.app/Contents/MacOS/Skilli --demo --inspect --mode launcher --screenshot dist/launcher.png
 ./script/build_and_run.sh benchmark   # Release build + perf report + layout snapshots (dist/)
 ./script/build_and_run.sh selftest    # real app + event tap, driven end to end (dist/selftest.json)
 ./script/build_and_run.sh selftest ai # AI checks only: Keychain, Claude Code status, spare answers, sleep
@@ -75,6 +76,12 @@ xcodegen generate --spec project.yml
 xcodebuild -project Skilli.xcodeproj -scheme Skilli -destination 'platform=macOS' build CODE_SIGNING_ALLOWED=NO
 ```
 
+- `--demo --inspect` (Debug) draws synthetic data offscreen and writes a
+  layout audit to stdout or `--output <path.json>`. Run the executable
+  directly. Use an existing directory for the optional PNG and JSON files.
+  See [Inspecting a layout locally](CONTRIBUTING.md#inspecting-a-layout-locally)
+  for modes, flags and report fields. Real glass and interactions still need
+  end-to-end checks.
 - `project.yml` is the source of truth for `Skilli.xcodeproj`; regenerate after
   editing it, and commit both.
 - `Package.swift` only covers `SkilliCore` + tests so `swift test` stays fast.
@@ -127,6 +134,7 @@ Mac mini, driven from here:
 
 | Where | What | Command |
 |---|---|---|
+| This Mac, any time (no keys, visible windows or focus changes) | Offscreen layout audit and optional PNG, leaves a running copy alone | Debug executable with `--demo --inspect` |
 | This Mac, any time | Unit tests, builds | `./script/build_and_run.sh test` |
 | This Mac, any time (no keys, no windows; restarts skil.li ~2 s) | Clipboard store, search, OCR; setup drawn off screen; live decisions (Ask, emoji, clipboard and files by meaning, nothing written); the clipboard by meaning on volume and over a month | `./script/build_and_run.sh selftest clipboard` / `selftest setup` / `selftest decide` / `selftest clipmeaning` |
 | Mac mini | Everything with keys: launcher, shortcuts, Settings, Kill, clipboard paste, Ask, Commands, Claude, browser tabs, files seeded for Spotlight, sound output switched and put back | `./script/build_and_run.sh remote ai`, `remote settings`, `remote glass`, `remote browser`, `remote files`, `remote sound`, `remote projects`, `remote keyboard`, `remote scripts`, `remote history`, `remote brew`, `remote imports`, `remote roundtrip`, `remote card`, `remote control`, `remote sight`, `remote calc`, `remote handoff`, `remote mcpauth`, `remote toolrights`, `remote settingtools`, `remote windows`, `remote models`, `remote panes`, `remote catalog`, `remote rootsearch`, `remote dictation`, `remote snippets`, `remote shortcuts`, `remote settingsearch`, `remote meetingbar`, `remote previews`, `remote emoji`, `remote undo`, `remote chess`, `remote doit`, `remote apps`, `remote routes`, `remote clipmeaning`, `remote defaultbrowser` (changes the default browser and puts it back), `remote recorder` (a recording's window in the Dock with its icon, then records played-back calls: plays sound, ~4 min), `remote moment` (the recorder's moment: stand-in meetings, a scratch Chrome on the microphone, ~4 min), `remote pictures` (the recorder's webcam and screen: a stand-in camera, a slides window, a scratch Chrome, ~3 min), `remote voices` (the recorder's phase 4: the played-back calls' voices told apart, an import, a line edited and undone, speakers renamed, Transcribe Again, ~10 min), `remote whisper` (Better transcription: its download from a stand-in server, whisper on the played-back calls, the echo drop with its times, ~25 min), `remote followups` (the recorder's phase 5 in a recording's window: ⌘K, the recap mail, the summary, chapters, action items to a scratch Reminders list, with the Mac's own AI provider, ~5 min), `remote guides` (the guides' pictures, light and dark, into `dist/remote/guides`; `script/guide-images.sh` then copies them to `website/guides/images`), `remote` (all) |

@@ -108,6 +108,18 @@ final class AIPopover {
         questionView.onPick = { [weak self] index in self?.onOptionPicked?(index) }
     }
 
+    #if SKILLI_SELFTEST
+    /// Lay out a finished answer without showing or positioning a live card.
+    func prepareInspection(question: String, answer: String) {
+        placement = .launcher(NSRect(x: 0, y: 0, width: 700, height: 500))
+        title.stringValue = question
+        // As in show(), give the text container its width before the
+        // answer arrives, or only its first line fits in the scroll view.
+        layout()
+        finish(original: "", result: answer, status: "Ask", output: .card, followUp: true)
+    }
+    #endif
+
     /// Screen coordinates (AppKit, bottom-left origin). `symbol`: the SF
     /// Symbol before the title (SI's sparkles; Dictate's microphone).
     func show(title text: String, at placement: Placement, symbol: String = "sparkles") {

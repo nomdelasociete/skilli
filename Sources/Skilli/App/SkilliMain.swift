@@ -1,4 +1,5 @@
 import AppKit
+import SkilliCore
 
 @main
 @MainActor
@@ -8,6 +9,21 @@ enum SkilliMain {
 
     static func main() {
         _ = processStart
+        // Never construct the delegate, run the app or contact a running
+        // copy for inspection. Reject these flags in a shipping build too.
+        do {
+            if let options = try InspectOptions.parse(Array(CommandLine.arguments.dropFirst())) {
+                #if SKILLI_SELFTEST
+                try DemoInspect.run(options)
+                return
+                #else
+                throw InspectOptions.Problem("--demo --inspect requires a Debug build")
+                #endif
+            }
+        } catch {
+            FileHandle.standardError.write(Data("Skilli: \(error.localizedDescription)\n".utf8))
+            exit(2)
+        }
         // `Skilli mcp` / `Skilli call`: a command-line bridge, no app.
         if let status = MCPBridge.runIfRequested(ProcessInfo.processInfo.arguments) {
             exit(status)
