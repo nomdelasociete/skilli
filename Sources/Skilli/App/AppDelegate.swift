@@ -847,6 +847,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if case .normal = mode { remapper.watchKeyboards() }
         router.onTypedKey = { [weak self] event in self?.snippetExpander.keyDown(event) ?? false }
         router.onHyperChange = { [weak self] held, tapped in self?.shownWelcome?.hyperChanged(held: held, tapped: tapped) }
+        launcher.onTypingWindowChange = { [weak router] in router?.launcherWindowChanged($0) }
+        router.launcherReady = { [weak self] in self?.launcher.readyForTyping == true }
+        aiActions.popover.onVisibilityChange = { [weak router] in router?.cardVisibilityChanged($0) }
         router.forwardToLauncher = { [weak self] event in
             self?.launcher.deliver(event) ?? false
         }
@@ -2327,6 +2330,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         overlay.applyGlassStyle(preferences.glassStyle.effectStyle)
         aiActions.popover.applyGlassStyle(preferences.glassStyle.effectStyle)
         router?.tapSendsEscape = preferences.hyperTapSendsEscape
+        router?.watchSnippetReturn(preferences.snippetExpansion && preferences.snippetExpansionMode.waitsForDelimiter)
         ai.apply()
         if case .normal = mode {
             backup.refresh()

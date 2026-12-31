@@ -1031,7 +1031,7 @@ final class AIActionController {
     /// shortcut with ⌘, ⌃ or Hyper closes the card and goes on.
     private func handleAnswerKey(_ key: Key?, _ modifiers: Modifiers, _ code: Int, flags: CGEventFlags, event: CGEvent?) -> Bool {
         guard var current = question else { return false }
-        // Inside the event tap: every key of the Mac waits for this.
+        // On the main queue: later card keys wait for this edit.
         let start = ContinuousClock.now
         defer {
             let took = ContinuousClock.now - start

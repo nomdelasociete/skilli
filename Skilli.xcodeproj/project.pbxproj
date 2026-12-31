@@ -15,6 +15,7 @@
 		035E0E5E0BA6010A944C7BFC /* LayoutAudit.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF5813B7BAF079972F8FF519 /* LayoutAudit.swift */; };
 		03BA8E30516F94CD3738CF89 /* BackupCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40FDDE5B057817139A8ECCE /* BackupCenter.swift */; };
 		055E5A011D870F08C8589245 /* RecorderIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = DE40B86CBBB0FCA685A080D9 /* RecorderIcon.icns */; };
+		062E2EF94481B7DD381677A8 /* TapRouting.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B13FC920DD183C69AF7628 /* TapRouting.swift */; };
 		06E4DD22B30B15B6D45835BF /* WindowManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B027C956EBA7D0BC36224F02 /* WindowManager.swift */; };
 		079F72F739507947C167C6BA /* RecorderPictures.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEC0859C6CF39E1EC9EEB7C9 /* RecorderPictures.swift */; };
 		08177AC4717CCE9E608B6A1B /* GitHubWorkflowRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = 609DFCBCCACE44ECE73C7594 /* GitHubWorkflowRun.swift */; };
@@ -370,6 +371,7 @@
 		E232C008FF6F93C66F195458 /* ApprovalRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = 011954ED392BD0FA6BBF248F /* ApprovalRules.swift */; };
 		E23A6D3AD88E12E1D37C60D9 /* CardConversation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F88F7F275CF87956DCAEE54 /* CardConversation.swift */; };
 		E28BE6EE37C27AF3B6EE8449 /* LinkRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = A03FCCCF37A8AD8117EFD3C6 /* LinkRunner.swift */; };
+		E2A875FD5EFC908F3A381169 /* SummonKeyBuffer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FB38889B10AAFB748A5074A /* SummonKeyBuffer.swift */; };
 		E3AE3FF3AA2A65E5134CD271 /* ContactActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA6507F2ED34CE65EB82539A /* ContactActions.swift */; };
 		E409DE61A5AB92CE5FDBE04B /* LauncherAlias.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9228C3900A60446368311189 /* LauncherAlias.swift */; };
 		E430BDB6D3D93668967F12CF /* PromptFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A251BA4D0B60AEA39A96308 /* PromptFile.swift */; };
@@ -687,6 +689,7 @@
 		7D3A3122BC78B7037C6BA4AD /* MacReadings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacReadings.swift; sourceTree = "<group>"; };
 		7EFADC8783D3115E97300F38 /* SettingsWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsWindowController.swift; sourceTree = "<group>"; };
 		7F4D76DE72FFDE197A234C2B /* Skilli.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Skilli.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		7FB38889B10AAFB748A5074A /* SummonKeyBuffer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SummonKeyBuffer.swift; sourceTree = "<group>"; };
 		7FD3487D2A0B80099FC21FA7 /* EventTap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventTap.swift; sourceTree = "<group>"; };
 		82348C07BD3D0D8044504827 /* VolumeRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VolumeRequest.swift; sourceTree = "<group>"; };
 		82B07F23ED5000035F9DD151 /* Recordings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recordings.swift; sourceTree = "<group>"; };
@@ -742,6 +745,7 @@
 		9F7B26FC74873B1F6C43EBC2 /* RecorderIndicator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecorderIndicator.swift; sourceTree = "<group>"; };
 		9FB92BDDD7C9AE6729A32B17 /* WindowsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowsPane.swift; sourceTree = "<group>"; };
 		A03FCCCF37A8AD8117EFD3C6 /* LinkRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkRunner.swift; sourceTree = "<group>"; };
+		A1B13FC920DD183C69AF7628 /* TapRouting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TapRouting.swift; sourceTree = "<group>"; };
 		A2C705923EE4CFF8A97B7BCC /* MCPServerImporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPServerImporter.swift; sourceTree = "<group>"; };
 		A40FDDE5B057817139A8ECCE /* BackupCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupCenter.swift; sourceTree = "<group>"; };
 		A416B054A466AB78AADAF606 /* Quicklink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Quicklink.swift; sourceTree = "<group>"; };
@@ -1051,6 +1055,7 @@
 				41179504621E163F41E02EA3 /* SkilliLink.swift */,
 				011CE45E11A95270E98D3DB4 /* Snippet.swift */,
 				4237B38F08280AB88DB3C3D6 /* SpokenWhen.swift */,
+				7FB38889B10AAFB748A5074A /* SummonKeyBuffer.swift */,
 				7401408A8769931FA8BADBD0 /* SymbolicHotKey.swift */,
 				16C9CA103DE65AAADAFA3C65 /* SymbolTable.swift */,
 				2E3EC876B696A7F4B95E5F18 /* SyntaxHighlight.swift */,
@@ -1128,6 +1133,7 @@
 				133FC9BC883F7262C3BBED4E /* KeyRouter.swift */,
 				61F9AA21BFCC203CAA92537A /* SecureInputHotKeys.swift */,
 				5AE4B232E47286DC23172B2A /* SyntheticKeys.swift */,
+				A1B13FC920DD183C69AF7628 /* TapRouting.swift */,
 			);
 			path = Input;
 			sourceTree = "<group>";
@@ -1865,6 +1871,7 @@
 				B02937676D83477C21CDD696 /* SkillieFile.swift in Sources */,
 				4171B7A302A73C280DBF4DFE /* Snippet.swift in Sources */,
 				50DF5659AD6507AB3926CED6 /* SpokenWhen.swift in Sources */,
+				E2A875FD5EFC908F3A381169 /* SummonKeyBuffer.swift in Sources */,
 				C2AA678DFBF20650F948A4D4 /* SymbolTable.swift in Sources */,
 				9805E62F9FA651703F9689BD /* SymbolicHotKey.swift in Sources */,
 				F54FAE16A499E95D947C6D90 /* SyntaxHighlight.swift in Sources */,
@@ -2100,6 +2107,7 @@
 				5D06FD9C1F27287F39E7EB50 /* SyntheticKeys.swift in Sources */,
 				09E7FA668510C1A71AA9AC42 /* SystemCommands.swift in Sources */,
 				9D7502FBEE5CDEF91A83D5A5 /* SystemSettingsPanes.swift in Sources */,
+				062E2EF94481B7DD381677A8 /* TapRouting.swift in Sources */,
 				A246A96870E4A98EC51E2A1E /* TargetHighlight.swift in Sources */,
 				913CB7C42FB2B8D92D9A6727 /* TestForm.swift in Sources */,
 				90D5BAEEB1E1C7B155C87928 /* TextEngine.swift in Sources */,

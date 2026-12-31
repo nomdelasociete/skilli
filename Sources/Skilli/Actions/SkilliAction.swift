@@ -59,10 +59,9 @@ enum SkilliAction: Hashable, Sendable {
         }
     }
 
-    /// Runs inside the event tap callback instead of after it. The launcher
-    /// must be key before the next key event is routed, or the first letters
-    /// typed after the hotkey land in the previous app.
-    var runsInline: Bool {
+    /// These actions can open the launcher. Reserve typing before posting
+    /// their main-queue action, then flush after the mode is set up.
+    var mayOpenLauncher: Bool {
         switch self {
         case .toggleLauncher, .clipboardHistory, .searchEmoji, .searchMenus, .searchGIFs, .quicklink: true
         case .launcherCommand(let id): LauncherController.mode(for: id) != nil

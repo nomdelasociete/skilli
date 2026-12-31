@@ -1,6 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import SkilliCore
+import os
 
 /// Turns raw key events into Hyper state, chords, and binding outcomes.
 ///
@@ -10,42 +11,39 @@ import SkilliCore
 final class KeyRouter {
     typealias ActionHandler = @MainActor (SkilliAction, ContinuousClock.Instant) -> Void
 
-    private var engine: BindingEngine<SkilliAction>
-    private var hyper = HyperKeyMachine()
-    private var triggerKeyCodes: Set<CGKeyCode>
+    private nonisolated let routing: OSAllocatedUnfairLock<TapRouting>
     private let layout: KeyboardLayout
     private let overlay: LeaderOverlay
     private let onAction: ActionHandler
-    private var swallowedKeyCodes: Set<CGKeyCode> = []
     private var expiryTimer: Timer?
-    private lazy var tap = EventTap { [unowned self] type, event in
-        self.handle(type, event)
+    private lazy var tap = EventTap { [weak self] type, event in
+        self?.handle(type, event) ?? .pass
     }
     private lazy var secureHotKeys = SecureInputHotKeys(
-        layout: layout, triggers: triggerKeyCodes,
-        hyperIsHeld: { [weak self] in self?.hyper.isHeld ?? false },
+        layout: layout, triggers: routing.withLock { $0.triggers },
+        hyperIsHeld: { [weak self] in self?.routing.withLock { $0.hyper.isHeld } ?? false },
         onHyper: { [weak self] held in
             guard let self else { return }
-            if held {
-                self.hyper.triggerDown(at: .now)
-                self.watchSecureInput()
-            } else {
-                // Password keys are hidden: a trigger release cannot be
-                // interpreted as an unused tap and must never send Escape.
-                self.hyper.release()
-                self.stopWatchingSecureInput()
+            self.routing.withLock {
+                $0.secureHeld = held
+                if held { $0.hyper.triggerDown(at: .now) } else { $0.hyper.release() }
             }
+            if held { self.watchSecureInput() } else { self.stopWatchingSecureInput() }
             self.onHyperChange?(held, false)
         },
         onLauncher: { [weak self] code in
             guard let self else { return }
-            // The hotkey may be unregistered as the password field loses
-            // focus. Keep swallowing its repeats and release in the tap.
-            self.swallowedKeyCodes.insert(code)
-            self.hyper.noteKeyWhileHeld()
-            self.engine.cancel()
-            self.endSequence()
-            self.onAction(.toggleLauncher, .now)
+            // Arm before activating the app: as soon as Secure Input lifts
+            // the tap can already receive the first letter.
+            let now = ContinuousClock.now
+            let decision = self.routing.withLock { state in
+                state.swallowed.insert(code)
+                state.hyper.noteKeyWhileHeld()
+                state.engine.cancel()
+                return state.fire(.toggleLauncher, at: now)
+            }
+            self.armDeadline(decision.effect)
+            self.performBinding(decision.effect, at: now)
         }
     )
 
@@ -56,22 +54,22 @@ final class KeyRouter {
         overlay: LeaderOverlay,
         onAction: @escaping ActionHandler
     ) {
-        self.engine = engine
-        self.triggerKeyCodes = triggerKeyCodes
+        routing = OSAllocatedUnfairLock(initialState: TapRouting(engine: engine, triggers: triggerKeyCodes, keys: layout.keysByCode))
         self.layout = layout
         self.overlay = overlay
         self.onAction = onAction
+        layout.onRebuild = { [weak self] keys in self?.routing.withLock { $0.keys = keys } }
     }
 
     /// The Hyper trigger changed after a keyboard driver came up unmapped.
     func useTriggers(_ keyCodes: Set<CGKeyCode>) {
-        triggerKeyCodes = keyCodes
+        routing.withLock { $0.triggers = keyCodes }
         secureHotKeys.useTriggers(keyCodes)
     }
 
     func start() -> Bool {
         guard tap.start() else { return false }
-        secureHotKeys.replaceChords(engine.singleChords(for: .toggleLauncher))
+        secureHotKeys.replaceChords(routing.withLock { $0.engine.singleChords(for: .toggleLauncher) })
         secureHotKeys.start()
         return true
     }
@@ -80,9 +78,21 @@ final class KeyRouter {
     func stop() {
         secureHotKeys.stop()
         stopWatchingSecureInput()
-        hyper.release()
         tap.stop()
-        swallowedKeyCodes.removeAll()
+        endSequence()
+        let plan = routing.withLock { state in
+            let plan = state.interrupt()
+            state.installation &+= 1
+            state.deferred = 0
+            state.hyper.release()
+            state.heldTrigger = nil
+            state.engine.cancel()
+            state.swallowed.removeAll()
+            state.launcherKeys.removeAll()
+            state.buffer = .init()
+            return plan
+        }
+        Self.repost(plan)
     }
 
     /// Accessibility gone while the tap ran (`EventTap.onAccessLost`).
@@ -106,14 +116,25 @@ final class KeyRouter {
     /// Trigger keys our tap has actually seen. When another Hyper tool's tap
     /// runs first (Raycast), the trigger never reaches us and Hyper arrives
     /// as ⌘⌃⌥⇧ flags instead; tap-for-Escape is then that tool's job.
-    private var seenTriggers: Set<CGKeyCode> = []
-    /// The trigger physically down. Kept when a refresh drops that key from
-    /// `triggerKeyCodes`, so its repeats and key-up are still swallowed and
-    /// Hyper is released without sending Escape.
-    private var heldTrigger: CGKeyCode?
-
     func receivesTrigger(_ keyCode: CGKeyCode) -> Bool {
-        seenTriggers.contains(keyCode)
+        routing.withLock { $0.seenTriggers.contains(keyCode) }
+    }
+
+    var launcherReady: () -> Bool = { false }
+
+    func launcherWindowChanged(_ number: Int?) {
+        routing.withLock {
+            $0.launcherWindow = number
+            if number == nil { $0.cancel() }
+        }
+    }
+
+    func cardVisibilityChanged(_ visible: Bool) {
+        routing.withLock { $0.card = visible }
+    }
+
+    func watchSnippetReturn(_ enabled: Bool) {
+        routing.withLock { $0.snippetReturn = enabled }
     }
 
     /// Tap the Hyper trigger alone to send Escape (Settings → Keys).
@@ -129,14 +150,18 @@ final class KeyRouter {
     var isRecording = false {
         didSet {
             secureHotKeys.isRecording = isRecording
-            if isRecording { engine.cancel(); endSequence() }
+            routing.withLock { [isRecording] in
+                $0.recording = isRecording
+                if isRecording { $0.engine.cancel() }
+            }
+            if isRecording { endSequence() }
         }
     }
     var recordHandler: ((CGEvent) -> Bool)?
 
     /// Swaps in bindings edited in Settings.
     func replaceEngine(_ engine: BindingEngine<SkilliAction>) {
-        self.engine = engine
+        routing.withLock { $0.engine = engine }
         endSequence()
         secureHotKeys.replaceChords(engine.singleChords(for: .toggleLauncher))
     }
@@ -172,165 +197,138 @@ final class KeyRouter {
     private var secureWatch: Timer?
     private var secureInputSeen = false
 
-    private func handle(_ type: CGEventType, _ event: CGEvent) -> EventTap.Verdict {
-        let now = ContinuousClock.now
-        let keyCode = CGKeyCode(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
-        switch type {
-        case .keyDown:
-            return keyDown(keyCode, event, now)
-        case .keyUp:
-            return keyUp(keyCode, event, now)
-        default:
+    /// Runs on the source thread. Only value-state decisions under lock,
+    /// followed by one-way, FIFO dispatch. In particular no AppKit access,
+    /// even when the previous key has main busy showing the launcher.
+    private nonisolated func handle(_ type: CGEventType, _ event: CGEvent) -> EventTap.Verdict {
+        guard type == .keyDown || type == .keyUp else {
+            let click = type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown
+            let window = click ? Int(event.getIntegerValueField(.mouseEventWindowUnderMousePointer)) : nil
+            Self.repost(routing.withLock { state in
+                if let window, state.launcherWindow == window { return .wait }
+                return state.interrupt()
+            })
             return .pass
+        }
+        guard let key = TapKey(type, event) else { return .pass }
+        let (decision, installation) = routing.withLock { ($0.route(key), $0.installation) }
+        if decision.hyper { event.flags.formUnion(.hyper) }
+        switch decision.effect {
+        case .none: break
+        case .spill(let plan): Self.repost(plan)
+        default:
+            armDeadline(decision.effect)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.routing.withLock({ $0.installation == installation }) else {
+                    if case .consult = decision.effect { key.repost() }
+                    return
+                }
+                self.perform(decision.effect, key: key)
+            }
+        }
+        return decision.swallow ? .swallow : .pass
+    }
+
+    private nonisolated static func repost(_ plan: TapRouting.Buffer.Plan) {
+        if case .repostAndFinish(let entries) = plan {
+            for entry in entries { entry.payload.repost() }
         }
     }
 
-    private func keyDown(_ keyCode: CGKeyCode, _ event: CGEvent, _ now: ContinuousClock.Instant) -> EventTap.Verdict {
-        let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
-
-        if let held = heldTrigger, keyCode == held, !triggerKeyCodes.contains(keyCode) {
-            return .swallow
-        }
-        if triggerKeyCodes.contains(keyCode) {
-            if !IsSecureEventInputEnabled(), secureHotKeys.triggerReturnedToTap() { hyper.release() }
-            seenTriggers.insert(keyCode)
-            if !isRepeat {
-                heldTrigger = keyCode
-                hyper.triggerDown(at: now)
-                watchSecureInput()
-                onHyperChange?(true, false)
+    /// Independent of the main run loop, even if no more keys come.
+    private nonisolated func armDeadline(_ effect: TapRouting.Effect) {
+        guard case .binding(_, let id?) = effect else { return }
+        for seconds in [1, 2] {
+            DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .seconds(seconds)) { [weak self] in
+                guard let self else { return }
+                Self.repost(self.routing.withLock { $0.generation == id ? $0.plan(ready: false) : .wait })
             }
-            return .swallow
         }
-        hyper.noteKeyWhileHeld()
+    }
 
-        if isRecording {
-            if hyper.isHeld { event.flags.formUnion(.hyper) }
-            if recordHandler?(event) == true {
-                swallowedKeyCodes.insert(keyCode)
-                return .swallow
-            }
-            return .pass
-        }
-
-        if isRepeat {
-            if swallowedKeyCodes.contains(keyCode) || engine.isPending {
-                if !engine.isPending { _ = repeatForAI?(event) }
-                return .swallow
-            }
-            // Held keys repeat in the launcher (⌫ held), not in the app behind it.
-            if forwardToLauncher?(event) == true { return .swallow }
-            if !hyper.isHeld, onTypedKey?(event) == true { return .swallow }
-            return passWithHyper(event)
-        }
-        // A fresh press means any earlier swallowed press of this key is over,
-        // even if its key-up never reached us (tap briefly disabled).
-        swallowedKeyCodes.remove(keyCode)
-
-        var modifiers = Modifiers(event.flags)
-        if hyper.isHeld { modifiers.formUnion(.hyper) }
-        // Inside a sequence the engine drops what is still held from its
-        // first chord (`Chord.inChain`): ✦K then ✦U is ✦K then U, ⌘Space
-        // then ⌘Space is ⌘Space then Space.
-
-        if !engine.isPending, interceptForAI?(layout.key(for: keyCode), modifiers, keyCode, event) == true {
-            swallowedKeyCodes.insert(keyCode)
-            return .swallow
-        }
-
-        guard let key = layout.key(for: keyCode) else {
-            // A key bindings cannot name (F5, media keys…) ends a sequence.
-            if engine.isPending {
-                engine.cancel()
-                swallowedKeyCodes.insert(keyCode)
-                endSequence()
-                return .swallow
-            }
-            if !hyper.isHeld, onTypedKey?(event) == true {
-                swallowedKeyCodes.insert(keyCode)
-                return .swallow
-            }
-            return passWithHyper(event)
-        }
-
-        switch engine.handle(Chord(key, modifiers), at: now) {
-        case .passThrough:
-            if forwardToLauncher?(event) == true { return .swallow }
-            if !hyper.isHeld, onTypedKey?(event) == true {
-                swallowedKeyCodes.insert(keyCode)
-                return .swallow
-            }
-            return passWithHyper(event)
-        case .fire(let action):
-            swallowedKeyCodes.insert(keyCode)
-            endSequence()
-            if action.runsInline {
-                onAction(action, now)
+    private func perform(_ effect: TapRouting.Effect, key: TapKey) {
+        switch effect {
+        case .none: break
+        case .spill(let plan): Self.repost(plan)
+        case .record: _ = recordHandler?(key.event)
+        case .launcher: _ = forwardToLauncher?(key.event)
+        case .repeatAI: _ = repeatForAI?(key.event)
+        case .typed: _ = onTypedKey?(key.event)
+        case .binding, .close: performBinding(effect, at: key.time)
+        case .trigger(let held, let tapped, let cancel):
+            if !IsSecureEventInputEnabled() { _ = secureHotKeys.triggerReturnedToTap() }
+            if held { watchSecureInput() } else { stopWatchingSecureInput() }
+            onHyperChange?(held, tapped)
+            if cancel { endSequence() }
+            else if tapped && tapSendsEscape { SyntheticKeys.press(CGKeyCode(kVK_Escape)) }
+        case .consult:
+            // No lock across a callback: a recording may replace bindings,
+            // a key may close the card, and opening can pump the run loop.
+            let input = routing.withLock { $0.aiInput(key) }
+            let took = input.map { interceptForAI?($0.0, $0.1, key.code, key.event) == true } ?? false
+            let decision = routing.withLock { $0.route(key, consulted: true, aiTook: took) }
+            if decision.swallow {
+                // A summon has now armed its own ring. New arrivals can
+                // use it while main is busy ordering in the panel.
+                routing.withLock { $0.deferred -= 1 }
+                armDeadline(decision.effect)
+                perform(decision.effect, key: key)
             } else {
-                // Leave the tap callback first; actions may take a while.
-                Task { @MainActor [onAction] in
-                    onAction(action, now)
+                if case .typed = decision.effect, onTypedKey?(key.event) == true {
+                    _ = routing.withLock { $0.swallowed.insert(key.code) }
+                } else {
+                    if decision.hyper { key.event.flags.formUnion(.hyper) }
+                    key.repost()
                 }
+                routing.withLock { $0.deferred -= 1 }
             }
-            return .swallow
+        }
+    }
+
+    private func performBinding(_ effect: TapRouting.Effect, at time: ContinuousClock.Instant) {
+        guard case .binding(let outcome, let id) = effect else {
+            endSequence()
+            if routing.withLock({ $0.visible }) { onAction(.toggleLauncher, time) }
+            return
+        }
+        switch outcome {
+        case .passThrough: break
         case .pending(let prefix, let title, let hints):
-            swallowedKeyCodes.insert(keyCode)
             overlay.show(prefix: prefix, title: title, hints: hints.map(LeaderOverlay.Row.init))
             scheduleExpiry()
-            return .swallow
-        case .cancelled:
-            swallowedKeyCodes.insert(keyCode)
+        case .cancelled: endSequence()
+        case .fire(let action):
             endSequence()
-            return .swallow
-        }
-    }
-
-    private func keyUp(_ keyCode: CGKeyCode, _ event: CGEvent, _ now: ContinuousClock.Instant) -> EventTap.Verdict {
-        if let held = heldTrigger, keyCode == held, !triggerKeyCodes.contains(keyCode) {
-            heldTrigger = nil
-            if hyper.isHeld {
-                hyper.release()
-                stopWatchingSecureInput()
-                onHyperChange?(false, false)
-            }
-            return .swallow
-        }
-        if triggerKeyCodes.contains(keyCode) {
-            if heldTrigger == keyCode { heldTrigger = nil }
-            if !IsSecureEventInputEnabled(), secureHotKeys.triggerReturnedToTap() { hyper.release() }
-            stopWatchingSecureInput()
-            let tapped = hyper.triggerUp(at: now)
-            onHyperChange?(false, tapped)
-            if tapped {
-                if engine.isPending {
-                    // Tapping Hyper is the natural "never mind" mid-sequence.
-                    engine.cancel()
-                    endSequence()
-                } else if tapSendsEscape {
-                    Task { @MainActor in
-                        SyntheticKeys.press(CGKeyCode(kVK_Escape))
-                    }
+            if let id, !routing.withLock({ $0.generation == id && $0.buffer.isCapturing }) { return }
+            onAction(action, time)
+            if let id {
+                // A quicklink without a query opens the browser directly.
+                if case .quicklink = action {
+                    Self.repost(routing.withLock { $0.generation == id && !$0.visible ? $0.interrupt() : .wait })
                 }
+                finishSummon(id)
             }
-            return .swallow
         }
-        if swallowedKeyCodes.remove(keyCode) != nil {
-            return .swallow
-        }
-        if isRecording {
-            return passWithHyper(event)
-        }
-        if forwardToLauncher?(event) == true { return .swallow }
-        return passWithHyper(event)
     }
 
-    /// Unbound keys pressed with our Hyper still reach apps as ⌘⌃⌥⇧+key, so
-    /// Hyper shortcuts defined in other apps keep working.
-    private func passWithHyper(_ event: CGEvent) -> EventTap.Verdict {
-        if hyper.isHeld {
-            event.flags.formUnion(.hyper)
+    private func finishSummon(_ id: UInt64) {
+        let ready = launcherReady()
+        let plan: TapRouting.Buffer.Plan? = routing.withLock {
+            guard $0.generation == id, $0.buffer.isCapturing else { return nil }
+            return $0.plan(ready: ready)
         }
-        return .pass
+        guard let plan else { return }
+        switch plan {
+        case .wait:
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(10)) { [weak self] in self?.finishSummon(id) }
+        case .deliverAndFinish(let entries):
+            // Still in the same main queue item as show. Later live keys
+            // can only run after this batch, including a held key's repeats.
+            for entry in entries {
+                if forwardToLauncher?(entry.payload.event) != true { break }
+            }
+        case .repostAndFinish: Self.repost(plan)
+        }
     }
 
     private func watchSecureInput() {
@@ -347,11 +345,11 @@ final class KeyRouter {
     }
 
     private func checkSecureInput() {
-        guard hyper.isHeld else { return stopWatchingSecureInput() }
+        guard routing.withLock({ $0.hyper.isHeld }) else { return stopWatchingSecureInput() }
         if secureInputEnabled() {
             secureInputSeen = true
         } else if secureInputSeen {
-            hyper.release()
+            routing.withLock { $0.hyper.release() }
             stopWatchingSecureInput()
             onHyperChange?(false, false)
             Log.input.notice("Hyper released: Secure Input may have hidden the trigger's release")
@@ -360,10 +358,10 @@ final class KeyRouter {
 
     private func scheduleExpiry() {
         expiryTimer?.invalidate()
-        expiryTimer = Timer.scheduledTimer(withTimeInterval: engine.timeout.milliseconds / 1_000, repeats: false) { [weak self] _ in
+        expiryTimer = Timer.scheduledTimer(withTimeInterval: routing.withLock { $0.engine.timeout.milliseconds } / 1_000, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if self.engine.expireIfNeeded(at: .now) {
+                if self.routing.withLock({ $0.engine.expireIfNeeded(at: .now) }) {
                     self.overlay.hide()
                 }
             }
