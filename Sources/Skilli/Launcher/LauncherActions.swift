@@ -170,7 +170,7 @@ extension LauncherController {
     func clipFile(_ clip: ClipboardStore.Item) -> URL? {
         switch clip.kind {
         case .image:
-            return clipboardImageURL?(clip)
+            return clipboardPicture?(clip)?.file
         case .files:
             let paths = clip.text.split(separator: "\n")
             return paths.count == 1 ? URL(fileURLWithPath: String(paths[0])) : nil
@@ -365,7 +365,7 @@ extension LauncherController {
             var does: [LauncherAction] = []
             // A picture or one file, large over the launcher
             // (docs/clipboard-quick-look.md).
-            if clipFile(clip) != nil {
+            if clip.kind == .image || clipFile(clip) != nil {
                 does.append(LauncherAction(title: isLooking ? "Close Quick Look" : "Quick Look", symbol: "eye", key: .look) { [weak self] in
                     self?.toggleLook()
                 })

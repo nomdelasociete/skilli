@@ -11,6 +11,7 @@ final class LookPanel: NSPanel {
     private let name = NSTextField(labelWithString: "")
     private let hint = NSTextField(labelWithString: "Close esc · Next copy ↑↓")
     private let preview: QLPreviewView?
+    private let image = NSImageView()
     /// The file shown; nil when closed.
     private(set) var file: URL?
 
@@ -45,6 +46,8 @@ final class LookPanel: NSPanel {
         hint.alignment = .right
         box.addSubview(name)
         box.addSubview(hint)
+        image.imageScaling = .scaleProportionallyUpOrDown
+        box.addSubview(image)
         if let preview {
             preview.shouldCloseWithWindow = false
             preview.autostarts = true
@@ -64,13 +67,27 @@ final class LookPanel: NSPanel {
     }
 
     /// Shows `file` under `name`, over `parent`, on its screen.
-    func show(_ file: URL, named name: String, over parent: NSWindow) {
+    func show(_ file: URL, picture: ClipboardPicture?, named name: String, over parent: NSWindow) {
         self.file = file
         self.name.stringValue = name
         let visible = (parent.screen ?? NSScreen.main)?.visibleFrame ?? parent.frame
         setFrame(Self.frame(on: visible), display: false)
         layout()
-        preview?.previewItem = file as NSURL
+        image.image = nil
+        if let picture, picture.files.encrypted {
+            preview?.previewItem = nil
+            preview?.isHidden = true
+            image.isHidden = false
+            Task { [weak self] in
+                let decoded = await Task.detached(priority: .userInitiated) { picture.image() }.value
+                guard self?.file == file else { return }
+                self?.image.image = decoded
+            }
+        } else {
+            image.isHidden = true
+            preview?.isHidden = false
+            preview?.previewItem = file as NSURL
+        }
         if self.parent == nil { parent.addChildWindow(self, ordered: .above) }
         orderFront(nil)
     }
@@ -78,6 +95,7 @@ final class LookPanel: NSPanel {
     func close(from parent: NSWindow) {
         guard file != nil else { return }
         file = nil
+        image.image = nil
         preview?.previewItem = nil
         parent.removeChildWindow(self)
         orderOut(nil)
@@ -90,6 +108,7 @@ final class LookPanel: NSPanel {
         let hintWidth: CGFloat = 220
         name.frame = NSRect(x: Self.inset + 4, y: top + 8, width: bounds.width - hintWidth - Self.inset * 3, height: 18)
         hint.frame = NSRect(x: bounds.width - hintWidth - Self.inset - 4, y: top + 8, width: hintWidth, height: 18)
-        preview?.frame = NSRect(x: Self.inset, y: Self.inset, width: bounds.width - Self.inset * 2, height: top - Self.inset)
+        image.frame = NSRect(x: Self.inset, y: Self.inset, width: bounds.width - Self.inset * 2, height: top - Self.inset)
+        preview?.frame = image.frame
     }
 }

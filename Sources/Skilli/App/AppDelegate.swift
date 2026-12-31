@@ -145,9 +145,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// the benchmark none.
     private lazy var clipboard: ClipboardHistory = {
         let folder: URL? = switch mode {
-        case .normal: ClipboardStore.defaultFolder
+        case .normal: ClipboardKeychain.folder
         case .selftest: FileManager.default.temporaryDirectory.appendingPathComponent("skilli-selftest-\(getpid())/clipboard", isDirectory: true)
         case .benchmark: nil
+        }
+        if mode == .normal, let folder {
+            let history = ClipboardHistory(preferences: preferences, store: nil)
+            history.openStorage(folder: folder, provider: ClipboardKeychain())
+            return history
         }
         var store: ClipboardStore?
         if let folder {
@@ -896,7 +901,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         launcher.clipboardItems = { [weak self] text, before, only in self?.clipboard.page(text, before: before, only: only) ?? [] }
         launcher.clipboardClose = { [weak self] text, only in self?.clipboard.close(to: text, only: only) }
         launcher.onPinClip = { [weak self] item, pinned in self?.clipboard.setPinned(pinned, item) }
-        launcher.clipboardImageURL = { [weak self] item in self?.clipboard.store?.imageURL(item) }
+        launcher.clipboardPicture = { [weak self] item in self?.clipboard.store?.picture(item) }
+        clipboard.onStorageChange = { [weak self] in
+            self?.launcher.clipboardPreview.links = self?.clipboard.links
+        }
         launcher.clipboardPreview.links = clipboard.links
         launcher.clipboardPreview.onPictureFileShown = { [weak self] item in
             self?.clipboard.readText(inPictureFile: item) { [weak self] read in self?.launcher.clipChanged(read) }
@@ -1522,9 +1530,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let relaunch = mode == .normal && Relaunch.quitBySystemSettings()
+        if mode == .normal, let change = clipboard.storageChange {
+            // Let the conversion finish opening its replacement and removing
+            // the old copy before flushing and answering the original Quit.
+            Task {
+                await change.value
+                sender.reply(toApplicationShouldTerminate: finishQuit(relaunch: relaunch) == .terminateNow)
+            }
+            return .terminateLater
+        }
+        return finishQuit(relaunch: relaunch)
+    }
+
+    private func finishQuit(relaunch: Bool) -> NSApplication.TerminateReply {
+        if mode == .normal, let store = clipboard.storeForQuit, store.encrypted {
+            do { try store.close() }
+            catch {
+                let alert = NSAlert()
+                alert.messageText = "Clipboard history could not be saved."
+                alert.informativeText = "Recent changes may be lost. Check available disk space and retry in Settings → Clipboard."
+                alert.addButton(withTitle: "Cancel")
+                alert.addButton(withTitle: "Quit Anyway")
+                if alert.runModal() == .alertFirstButtonReturn { return .terminateCancel }
+            }
+        }
         // System Settings quits skil.li so a permission takes effect, and on
         // macOS 26 does not open it again: skil.li does, once it has quit.
-        if mode == .normal, Relaunch.quitBySystemSettings() { Relaunch.afterExit() }
+        if relaunch { Relaunch.afterExit() }
         // A recording on is closed first, its files whole (about a second,
         // before answering); its transcript waits for the next launch.
         // Nothing asked.
@@ -2015,6 +2048,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Why the clipboard history shows nothing, when it is not just empty.
     private var clipboardStatus: String? {
+        if clipboard.storageError != nil || clipboard.changingStorage { return clipboard.protectionStatus }
         if clipboard.store == nil { return "The clipboard history could not open its file" }
         if !preferences.clipboardHistory { return "Clipboard history is off: skil.li Settings → Clipboard" }
         if !clipboard.mayRead { return "Allow skil.li to keep what you copy: Settings → Clipboard" }
@@ -2359,7 +2393,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         context.reopen = { [weak self] in
             guard case .normal = self?.mode else { return }
             Relaunch.afterExit()
-            NSApp.terminate(nil)
+            // Leave the restore Task before AppKit enters its termination
+            // loop. A pending clipboard conversion needs the main actor.
+            let main = CFRunLoopGetMain()
+            CFRunLoopPerformBlock(main, CFRunLoopMode.commonModes.rawValue) {
+                MainActor.assumeIsolated { NSApp.terminate(nil) }
+            }
+            CFRunLoopWakeUp(main)
         }
         context.editLayout = { [layoutEditor] layout in
             if let layout { layoutEditor.edit(layout) } else { layoutEditor.capture(name: "") }

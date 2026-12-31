@@ -1,10 +1,10 @@
 import Foundation
 import SkilliCore
+@testable import SkilliStores
 
 extension Simulation {
     static func clipboard(in folder: URL) throws -> Simulation {
-        // ClipboardSupport links the app's SQLite store and its logger into
-        // this test target. No pasteboard, user data or app process.
+        // The app’s SQLite store, with no pasteboard, user data or app process.
         let store = try ClipboardStore(folder: folder, inMemory: true)
         return Simulation(name: "clipboard", alphabet: "aablckxpfdsznntTj", probes: [
             ("recopy a pin and undo under a filter", "aplalfdpfz"),

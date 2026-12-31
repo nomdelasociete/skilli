@@ -135,6 +135,8 @@ where.
 
 - **Permissions**: each one with what it turns on, its state live and
   its one button; the apps skil.li sends commands to.
+- **Encrypt clipboard history** shows the current protection and opens
+  Clipboard, where you can change it or retry a locked history.
 - **What Leaves This Mac**: every feature that sends anything, grouped
   by where it goes (Claude, ChatGPT, OpenAI, TypeSafe Jev, GitHub,
   Frankfurter and the ECB, your servers, websites, Apple): what, when,
@@ -333,8 +335,17 @@ Everything you copy, and your screenshots, ready to paste again.
   over 40 MB is not kept; the history says so in one line when it opens
   next (what, from which app, when), never what was copied.
 
+- **Encrypt clipboard history** in Advanced is off by default. AES-256-GCM
+  protects the database, pictures and link previews on disk. The key stays
+  in this Mac’s Keychain. Search and Vision read copies in memory. An
+  unavailable key or a damaged database locks the history until you retry.
+  A damaged picture or link preview is marked on its own copy. You can
+  still use the rest of the history. Turning encryption off writes plain
+  files again and keeps the key. After an interrupted conversion, Privacy
+  and Clipboard tell you if a readable copy remains on disk.
+
 Settings: Keep clipboard history · Keep screenshots too · Folder · Keep
-copies for · Clear History · Advanced: Search by meaning with ⇥ · Show
+copies for · Clear History · Advanced: Encrypt clipboard history · Search by meaning with ⇥ · Show
 link previews · Read text in images · Images you copy, by what they
 show · Screenshots, by what they show · Never keep keys and tokens ·
 Never keep copies from.

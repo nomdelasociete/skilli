@@ -4,6 +4,35 @@ import QuickLookThumbnailing
 import SkilliCore
 import Vision
 
+/// A stored picture can be decoded off the main thread in either mode.
+/// Only plaintext media may be handed to another app as a file.
+struct ClipboardPicture: Sendable {
+    let files: ClipboardArchive
+    let name: String
+    var kind: ClipboardEncryption.Kind = .image
+
+    var location: URL { files.url(name, kind) }
+    var file: URL? { files.encrypted ? nil : location }
+    var data: Data? { try? files.read(name, kind) }
+
+    func source() -> CGImageSource? {
+        if let file { return CGImageSourceCreateWithURL(file as CFURL, nil) }
+        guard let data else { return nil }
+        return CGImageSourceCreateWithData(data as CFData, nil)
+    }
+
+    func image() -> NSImage? {
+        if let file { return NSImage(contentsOf: file) }
+        return data.flatMap(NSImage.init(data:))
+    }
+}
+
+extension ClipboardStore {
+    func picture(_ item: Item) -> ClipboardPicture? {
+        item.image.map { ClipboardPicture(files: files, name: $0) }
+    }
+}
+
 /// Keeps what the user copies (Settings → Clipboard), searchable from the
 /// launcher with ✦C. Reads the clipboard only once skil.li is set to Allow
 /// in Privacy & Security → Paste from Other Apps: otherwise macOS would ask
@@ -20,9 +49,20 @@ final class ClipboardHistory {
         case copy
     }
 
-    @ObservationIgnored let store: ClipboardStore?
+    private(set) var store: ClipboardStore?
+    private(set) var storageChange: Task<Void, Never>?
+    var changingStorage: Bool { storageChange != nil }
+    private(set) var storageNotice: String?
+    private(set) var readableCopyRemains = false
+    private(set) var storageError: String?
+    private(set) var encrypted = false
+    @ObservationIgnored var onStorageChange: (() -> Void)?
+    @ObservationIgnored private var pausedStore: ClipboardStore?
+    var storeForQuit: ClipboardStore? { store ?? pausedStore }
+    @ObservationIgnored private var storageFolder: URL?
+    @ObservationIgnored private var provider: (any ClipboardKeyProvider)?
     /// Link previews, kept beside the history (Show link previews).
-    @ObservationIgnored let links: ClipboardLinks?
+    @ObservationIgnored private(set) var links: ClipboardLinks?
     @ObservationIgnored private let preferences: Preferences
     @ObservationIgnored private let pasteboard: NSPasteboard
     @ObservationIgnored private var timer: Timer?
@@ -37,18 +77,97 @@ final class ClipboardHistory {
     init(preferences: Preferences, store: ClipboardStore?, pasteboard: NSPasteboard = .general) {
         self.preferences = preferences
         self.store = store
+        encrypted = store?.encrypted == true
         self.pasteboard = pasteboard
         lastChangeCount = pasteboard.changeCount
-        links = store.map { ClipboardLinks(folder: $0.previewsFolder) }
-        links?.isOn = { [preferences] in preferences.clipboardLinkPreviews }
+        connectLinks()
         // A picture dragged out before the app last quit: its copy goes.
         ClipboardDragExports.removeAll()
+    }
+
+    /// The mode lives with the files. Restoring settings on another Mac
+    /// cannot turn off encryption or cause creation of a replacement key.
+    func openStorage(folder: URL, provider: any ClipboardKeyProvider) {
+        storageFolder = folder
+        self.provider = provider
+        encrypted = ClipboardArchive.protected(folder)
+        if encrypted {
+            changeStorage()
+        } else {
+            do {
+                store = try ClipboardStore(folder: folder, provider: provider)
+                connectLinks()
+            } catch { reportStorageFailure(error, folder: folder) }
+        }
+    }
+
+    private func connectLinks() {
+        links = store.map { ClipboardLinks(files: $0.files) }
+        links?.isOn = { [preferences] in preferences.clipboardLinkPreviews }
+        onStorageChange?()
+    }
+
+    private func reportStorageFailure(_ error: Error, folder: URL) {
+        readableCopyRemains = ClipboardArchive.hasReadableCopy(folder)
+        storageError = (readableCopyRemains ? "A readable copy of your history remains on disk. " : "") + error.localizedDescription
+    }
+
+    var protectionStatus: String {
+        if changingStorage { return "Opening or converting clipboard history…" }
+        if readableCopyRemains { return "History is locked. A readable copy remains on disk. Retry in Settings → Clipboard." }
+        if storageError != nil { return "Clipboard history is locked. Retry in Settings → Clipboard." }
+        return encrypted ? "Clipboard history is encrypted on this Mac." : "Clipboard history is saved without encryption on this Mac."
+    }
+
+    /// Pause capture during conversion. Keep a failed, dirty store alive so
+    /// Retry can finish its pending write after disk space becomes available.
+    func changeStorage(convert: Bool = false) {
+        guard let folder = storageFolder, let provider, !changingStorage else { return }
+        let previous = storeForQuit
+        guard !convert || (previous != nil && storageError == nil) else { return }
+        storageError = nil
+        storageNotice = nil
+        readableCopyRemains = false
+        stop()
+        pausedStore = previous
+        store = nil
+        connectLinks()
+        ClipboardDragExports.removeAll()
+        storageChange = Task {
+            do {
+                let (opened, notice) = try await Task.detached(priority: .userInitiated) {
+                    var notice: String?
+                    if convert {
+                        do { try previous?.convert(using: provider) }
+                        catch ClipboardProtectionError.damagedMedia {
+                            // The swap never happened. Reopen the original so
+                            // the affected item can be deleted or restored.
+                            notice = ClipboardProtectionError.damagedMedia.localizedDescription
+                        }
+                    } else { try previous?.close() }
+                    return (try ClipboardStore(folder: folder, provider: provider), notice)
+                }.value
+                storageNotice = notice
+                pausedStore = nil
+                store = opened
+                encrypted = opened.encrypted
+                connectLinks()
+                start()
+                tagUntagged()
+            } catch {
+                if previous?.isClosed == true { pausedStore = nil }
+                encrypted = ClipboardArchive.protected(folder)
+                reportStorageFailure(error, folder: folder)
+            }
+            storageChange = nil
+            revision += 1
+        }
     }
 
     /// The user's choice for skil.li in Paste from Other Apps.
     var access: NSPasteboard.AccessBehavior { pasteboard.accessBehavior }
     var mayRead: Bool { access == .alwaysAllow }
-    var isRecording: Bool { preferences.clipboardHistory && mayRead && store != nil }
+    var isRecording: Bool { preferences.clipboardHistory && mayRead && store != nil && storageError == nil }
 
     func start() {
         // What was there before skil.li started was not copied just now.
@@ -77,6 +196,14 @@ final class ClipboardHistory {
     /// The change count costs nothing and asks nothing; the content is read
     /// only when it changed and the user allowed it.
     func poll() {
+        if changingStorage || storageError != nil { return }
+        if encrypted, let problem = store?.problem {
+            storageError = problem
+            pausedStore = store
+            store = nil
+            connectLinks()
+            return
+        }
         if Date.now.timeIntervalSince(lastPrune) > 3600 { prune() }
         let count = pasteboard.changeCount
         guard count != lastChangeCount else { return }
@@ -200,9 +327,9 @@ final class ClipboardHistory {
         revision += 1
         // Never what was copied, even in Debug: only its shape.
         Log.trace("Clipboard: kept \(item.kind.rawValue), \(item.text.count) characters, from \(item.appName ?? "?")\(isNew ? "" : ", again")")
-        if isNew, item.kind == .image, let url = store?.imageURL(item) {
-            if preferences.clipboardOCR { readText(in: url, id: item.id) }
-            if preferences.imageTagsClipboard { tag(url, id: item.id) }
+        if isNew, item.kind == .image, let picture = store?.picture(item) {
+            if preferences.clipboardOCR { readText(in: picture, id: item.id) }
+            if preferences.imageTagsClipboard { tag(picture, id: item.id) }
         }
         // The same picture copied as its file: read now when the app
         // put the picture itself beside its file. Never from the
@@ -221,7 +348,7 @@ final class ClipboardHistory {
     /// returns: the self-test's hook (`keepImageLater` is the app's).
     @discardableResult
     func keepImage(at url: URL, made date: Date, from source: String) -> ClipboardStore.Item? {
-        guard let store, preferences.clipboardHistory, let new = Self.picture(at: url, from: source) else { return nil }
+        guard storageError == nil, let store, preferences.clipboardHistory, let new = Self.picture(at: url, from: source) else { return nil }
         do {
             return keptImage(try store.add(new, at: date), from: source)
         } catch {
@@ -233,7 +360,7 @@ final class ClipboardHistory {
     /// The same, the picture read, converted and stored off the main
     /// thread (a screenshot is as heavy as a copied picture).
     func keepImageLater(at url: URL, made date: Date, from source: String) {
-        guard let store, preferences.clipboardHistory else { return }
+        guard storageError == nil, let store, preferences.clipboardHistory else { return }
         let clears = store.clears
         keepingLater += 1
         Task.detached(priority: .utility) { [weak self] in
@@ -268,7 +395,7 @@ final class ClipboardHistory {
     @discardableResult
     private func keptImage(_ added: (item: ClipboardStore.Item, isNew: Bool), from source: String) -> ClipboardStore.Item {
         revision += 1
-        guard added.isNew, let kept = store?.imageURL(added.item) else { return added.item }
+        guard added.isNew, let kept = store?.picture(added.item) else { return added.item }
         Log.trace("Image folder: kept an image from \(source)")
         if preferences.clipboardOCR { readText(in: kept, id: added.item.id) }
         if preferences.imageTagsFolder { tag(kept, id: added.item.id) }
@@ -288,8 +415,8 @@ final class ClipboardHistory {
         guard !waiting.isEmpty else { return }
         Task { [weak self] in
             for item in waiting {
-                guard let self, let url = store.imageURL(item) else { return }
-                await self.tagNow(url, id: item.id)
+                guard let self, let picture = store.picture(item) else { return }
+                await self.tagNow(picture, id: item.id)
             }
         }
     }
@@ -319,8 +446,14 @@ final class ClipboardHistory {
     }
 
     func clear() {
-        try? store?.clear()
-        links?.forgetAll()
+        guard let store else { return }
+        do {
+            try store.clear()
+            storageNotice = nil
+        } catch {
+            storageNotice = "Could not clear the entire history. \(error.localizedDescription) Try Clear History again."
+        }
+        connectLinks()
         ClipboardDragExports.removeAll()
         revision += 1
     }
@@ -527,7 +660,7 @@ final class ClipboardHistory {
                 guard let text = item.ocr, !text.isEmpty else { return false }
                 entry.setString(text, forType: .string)
             } else {
-                guard let url = store?.imageURL(item), let data = try? Data(contentsOf: url) else { return false }
+                guard let data = store?.imageData(item) else { return false }
                 // What the app copied with the picture (a slide's object,
                 // a drawing's shapes) first, as it was: the app pasted
                 // into takes the first it knows.
@@ -535,7 +668,7 @@ final class ClipboardHistory {
                 entry.setData(data, forType: .png)
                 // The TIFF only if the app pasted into asks for it (most
                 // take the PNG): making it here was 30 ms before ⌘V.
-                let late = LateTIFF(file: url)
+                let late = LateTIFF()
                 if entry.setDataProvider(late, forTypes: [.tiff]) { lateTIFF = late }
             }
         case .files:
@@ -611,15 +744,8 @@ final class ClipboardHistory {
     /// clipboard for it. Not asked before skil.li quits: the clipboard
     /// keeps the PNG alone.
     private final class LateTIFF: NSObject, NSPasteboardItemDataProvider {
-        /// The kept picture's PNG file.
-        private let file: URL
-
-        init(file: URL) {
-            self.file = file
-        }
-
         func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
-            guard type == .tiff, let data = try? Data(contentsOf: file), let tiff = NSImage(data: data)?.tiffRepresentation else { return }
+            guard type == .tiff, let data = item.data(forType: .png), let tiff = NSImage(data: data)?.tiffRepresentation else { return }
             item.setData(tiff, forType: .tiff)
         }
     }
@@ -862,14 +988,14 @@ final class ClipboardHistory {
 
     /// Jev sees a small copy of the image once and says what it shows; the
     /// words are kept beside its text.
-    private func tag(_ url: URL, id: Int64) {
-        Task { [weak self] in await self?.tagNow(url, id: id) }
+    private func tag(_ picture: ClipboardPicture, id: Int64) {
+        Task { [weak self] in await self?.tagNow(picture, id: id) }
     }
 
-    private func tagNow(_ url: URL, id: Int64) async {
+    private func tagNow(_ picture: ClipboardPicture, id: Int64) async {
         guard let key = imageKey(), let store else { return }
         let start = ContinuousClock.now
-        guard let tags = await ImageTagger.tags(for: url, key: key) else { return }
+        guard let tags = await ImageTagger.tags(for: picture, key: key) else { return }
         try? store.setTags(tags.words, for: id)
         revision += 1
         // Never what the image shows: only that it was tagged.
@@ -879,11 +1005,17 @@ final class ClipboardHistory {
     // MARK: - OCR
 
     /// Vision reads the image's text on this Mac; search finds it after.
-    private func readText(in url: URL, id: Int64) {
+    private func readText(in picture: ClipboardPicture, id: Int64) {
         let store = self.store
         Task.detached(priority: .utility) { [weak self] in
             let start = ContinuousClock.now
-            guard let text = await Self.recognizeText(in: url) else { return }
+            let text: String?
+            if let file = picture.file {
+                text = await Self.recognizeText(in: file)
+            } else if let source = picture.source(), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+                text = Self.text(of: try? await Self.textRequest.perform(on: image))
+            } else { return }
+            guard let text else { return }
             try? store?.setOCR(text, for: id)
             Log.trace("Clipboard: OCR read \(text.count) characters in \((ContinuousClock.now - start).compact)")
             await MainActor.run { self?.revision += 1 }

@@ -86,10 +86,9 @@ xcodebuild -project Skilli.xcodeproj -scheme Skilli -destination 'platform=macOS
   editing it, and commit both.
 - `Package.swift` only covers `SkilliCore`, the few app stores that need
   nothing else of the app (`Sources/SkilliStores`: links to their files in
-  `Sources/Skilli`, for tests that make a write fail) + tests (including
-  `Tests/SkilliCoreTests/ClipboardSupport` symlinks to `ClipboardStore.swift`
-  and `Log.swift` for simulations, where only SQLite runs in memory), so
-  `swift test` stays fast. Keep app-only types out of these files.
+  `Sources/Skilli`) and tests. Store tests, encryption tests and clipboard
+  simulations share `SkilliStores`. Simulations run SQLite in memory and use
+  a temporary media folder. Keep app-only types out of these files.
 - `benchmark` needs no permissions: no event tap, no key remapping. Run it
   before and after any change to the launcher, search, or startup path, and
   report the numbers. It also writes `dist/launcher-light.png`,

@@ -17562,13 +17562,13 @@ final class SelfTest {
                     if let odd = try? store.add(ClipboardStore.NewItem(kind: .text, text: marks, app: "com.example.long", appName: "Long",
                                                                        hash: ClipboardHistory.hash("text", Data(marks.utf8)))) {
                         defer { context.clipboard.delete(odd.item) }
-                        preview.show(odd.item, imageURL: nil)
+                        preview.show(odd.item, storedPicture: nil)
                         if await waitUntil(timeout: 2, { !preview.restPending }) == nil || preview.shownText != marks {
                             problems.append("a letter under 9,000 marks: \((preview.shownText as NSString).length) of \((marks as NSString).length) characters shown")
                         }
                         // Another kind of preview: the pieces stop.
-                        preview.show(added.item, imageURL: nil)
-                        preview.show(nil, imageURL: nil)
+                        preview.show(added.item, storedPicture: nil)
+                        preview.show(nil, storedPicture: nil)
                         if preview.restPending { problems.append("a long copy's rest still comes after its preview was replaced") }
                     }
                 }

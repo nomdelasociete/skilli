@@ -13,14 +13,16 @@ import UniformTypeIdentifiers
 /// minutes, while it is looked at. Never logs the link.
 @MainActor
 final class ClipboardLinks {
-    let folder: URL
+    let files: ClipboardArchive
+    private let writer: ClipboardArchive.PreviewWriter
     /// Settings → Clipboard → Show link previews.
     var isOn: () -> Bool = { true }
     private var records: [Int64: LinkPreviewRecord] = [:]
     private var running: [Int64: Task<LinkPreviewRecord?, Never>] = [:]
 
-    init(folder: URL) {
-        self.folder = folder
+    init(files: ClipboardArchive) {
+        self.files = files
+        writer = files.previewWriter()
     }
 
     /// What is known now, without reading anything.
@@ -33,17 +35,18 @@ final class ClipboardLinks {
     /// time per copy.
     func preview(for id: Int64, url: URL, fetching: Bool) async -> LinkPreviewRecord? {
         if let task = running[id] { return await task.value }
-        let folder = self.folder
+        let files = self.files
+        let writer = self.writer
         let kept = records[id]
         let allowed = fetching && isOn()
         let task = Task<LinkPreviewRecord?, Never> {
             var record = kept
             if record == nil {
-                record = await Task.detached(priority: .userInitiated) { Self.read(id: id, folder: folder) }.value
+                record = await Task.detached(priority: .userInitiated) { Self.read(id: id, files: files) }.value
             }
-            guard allowed, LinkPreviewCache.needsFetch(record, for: url, now: .now) else { return record }
+            guard allowed, !files.damagedPreview(id), LinkPreviewCache.needsFetch(record, for: url, now: .now) else { return record }
             let earlier = record
-            return await Task.detached(priority: .userInitiated) { await Self.fetch(url, id: id, folder: folder, earlier: earlier) }.value
+            return await Task.detached(priority: .userInitiated) { await Self.fetch(url, id: id, writer: writer, earlier: earlier) }.value
         }
         running[id] = task
         let record = await task.value
@@ -52,29 +55,21 @@ final class ClipboardLinks {
         return record
     }
 
-    func fileURL(_ name: String?) -> URL? {
-        name.map { folder.appendingPathComponent($0) }
-    }
-
     /// The copy is gone (its files go with it, `ClipboardStore`).
     func forget(_ id: Int64) {
         records[id] = nil
     }
 
-    func forgetAll() {
-        records.removeAll()
-    }
-
     // MARK: - Disk
 
-    nonisolated private static func read(id: Int64, folder: URL) -> LinkPreviewRecord? {
-        guard let data = try? Data(contentsOf: folder.appendingPathComponent(LinkPreviewCache.recordName(id))) else { return nil }
+    nonisolated private static func read(id: Int64, files: ClipboardArchive) -> LinkPreviewRecord? {
+        guard let data = try? files.read(LinkPreviewCache.recordName(id), .preview) else { return nil }
         return try? JSONDecoder().decode(LinkPreviewRecord.self, from: data)
     }
 
-    nonisolated private static func write(_ record: LinkPreviewRecord, id: Int64, folder: URL) {
+    nonisolated private static func write(_ record: LinkPreviewRecord, id: Int64, writer: ClipboardArchive.PreviewWriter) {
         guard let data = try? JSONEncoder().encode(record) else { return }
-        try? data.write(to: folder.appendingPathComponent(LinkPreviewCache.recordName(id)), options: .atomic)
+        try? writer.write(data, LinkPreviewCache.recordName(id))
     }
 
     // MARK: - The request
@@ -103,7 +98,7 @@ final class ClipboardLinks {
 
     /// Reads the page and keeps what it says, its picture and its icon.
     /// No answer: what an earlier read found stays, tried again later.
-    nonisolated static func fetch(_ url: URL, id: Int64, folder: URL, earlier: LinkPreviewRecord? = nil) async -> LinkPreviewRecord {
+    nonisolated static func fetch(_ url: URL, id: Int64, writer: ClipboardArchive.PreviewWriter, earlier: LinkPreviewRecord? = nil) async -> LinkPreviewRecord {
         let start = ContinuousClock.now
         var record = LinkPreviewRecord(url: url, fetched: .now, outcome: .failed)
         defer {
@@ -112,7 +107,7 @@ final class ClipboardLinks {
                 kept.fetched = record.fetched.addingTimeInterval(LinkPreviewCache.retryAfter - LinkPreviewCache.refreshAfter)
                 record = kept
             }
-            write(record, id: id, folder: folder)
+            write(record, id: id, writer: writer)
         }
         guard LinkPreviews.isFetchable(url) else {
             record.outcome = .found
@@ -133,7 +128,7 @@ final class ClipboardLinks {
         if mime.hasPrefix("image/") {
             // A link to a picture: the picture is the preview.
             var preview = LinkPreview(title: url.lastPathComponent.removingPercentEncoding, isImage: true)
-            if page.complete, save(page.data, as: LinkPreviewCache.imageName(id), folder: folder, longest: 800, format: .jpeg) {
+            if page.complete, save(page.data, as: LinkPreviewCache.imageName(id), writer: writer, longest: 800, format: .jpeg) {
                 record.image = LinkPreviewCache.imageName(id)
             } else {
                 preview.isImage = false
@@ -148,8 +143,8 @@ final class ClipboardLinks {
         let html = LinkPreviews.decode(page.data, contentType: page.contentType)
         let preview = LinkPreviews.parse(html: html, base: page.url ?? url)
         record.preview = preview
-        async let picture = fetchImage(preview.imageURL, id: id, folder: folder)
-        async let icon = fetchIcon(preview.iconURLs, id: id, folder: folder)
+        async let picture = fetchImage(preview.imageURL, id: id, writer: writer)
+        async let icon = fetchIcon(preview.iconURLs, id: id, writer: writer)
         record.image = await picture
         record.icon = await icon
         // What was found, never the link nor what the page says.
@@ -158,20 +153,20 @@ final class ClipboardLinks {
         return record
     }
 
-    nonisolated private static func fetchImage(_ url: URL?, id: Int64, folder: URL) async -> String? {
+    nonisolated private static func fetchImage(_ url: URL?, id: Int64, writer: ClipboardArchive.PreviewWriter) async -> String? {
         guard let url, let answer = await get(url, accept: "image/*", limit: LinkPreviews.imageLimit),
               (200..<300).contains(answer.status), answer.complete,
-              save(answer.data, as: LinkPreviewCache.imageName(id), folder: folder, longest: 800, format: .jpeg)
+              save(answer.data, as: LinkPreviewCache.imageName(id), writer: writer, longest: 800, format: .jpeg)
         else { return nil }
         return LinkPreviewCache.imageName(id)
     }
 
     /// The first icon that draws, best first.
-    nonisolated private static func fetchIcon(_ urls: [URL], id: Int64, folder: URL) async -> String? {
+    nonisolated private static func fetchIcon(_ urls: [URL], id: Int64, writer: ClipboardArchive.PreviewWriter) async -> String? {
         for url in urls {
             guard let answer = await get(url, accept: "image/*", limit: LinkPreviews.iconLimit),
                   (200..<300).contains(answer.status), answer.complete else { continue }
-            if save(answer.data, as: LinkPreviewCache.iconName(id), folder: folder, longest: 64, format: .png) {
+            if save(answer.data, as: LinkPreviewCache.iconName(id), writer: writer, longest: 64, format: .png) {
                 return LinkPreviewCache.iconName(id)
             }
         }
@@ -237,7 +232,7 @@ final class ClipboardLinks {
 
     /// Decodes a picture and keeps it small: its longest side `longest`
     /// pixels; the largest frame of an icon file.
-    nonisolated private static func save(_ data: Data, as name: String, folder: URL, longest: Int, format: UTType) -> Bool {
+    nonisolated private static func save(_ data: Data, as name: String, writer: ClipboardArchive.PreviewWriter, longest: Int, format: UTType) -> Bool {
         guard !data.isEmpty, let source = CGImageSourceCreateWithData(data as CFData, nil) else { return false }
         let count = CGImageSourceGetCount(source)
         guard count > 0 else { return false }
@@ -256,10 +251,11 @@ final class ClipboardLinks {
             kCGImageSourceThumbnailMaxPixelSize: longest,
             kCGImageSourceCreateThumbnailWithTransform: true
         ] as CFDictionary), image.width >= 8, image.height >= 8 else { return false }
-        let url = folder.appendingPathComponent(name)
-        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, format.identifier as CFString, 1, nil) else { return false }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, format.identifier as CFString, 1, nil) else { return false }
         CGImageDestinationAddImage(destination, image, format == .jpeg ? [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary : nil)
-        return CGImageDestinationFinalize(destination)
+        guard CGImageDestinationFinalize(destination) else { return false }
+        return (try? writer.write(output as Data, name)) != nil
     }
 }
 

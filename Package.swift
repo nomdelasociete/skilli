@@ -21,7 +21,7 @@ let package = Package(
         ),
         .testTarget(
             name: "SkilliCoreTests",
-            dependencies: ["SkilliCore"],
+            dependencies: ["SkilliCore", "SkilliStores"],
             path: "Tests/SkilliCoreTests"
         ),
         .target(

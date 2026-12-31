@@ -11,7 +11,7 @@ import SQLite3
 /// Calls are short and serialized by a lock: the launcher searches on the
 /// main thread (well under a millisecond), OCR writes from a background one.
 ///
-/// Linked into SkilliCoreTests through ClipboardSupport. Beyond Foundation,
+/// Linked into SkilliStores for SwiftPM tests. Beyond Foundation,
 /// keep dependencies limited to SkilliCore, SQLite3 and Log.
 final class ClipboardStore: @unchecked Sendable {
     struct Item: Identifiable, Equatable, Sendable {
@@ -101,24 +101,37 @@ final class ClipboardStore: @unchecked Sendable {
             .appendingPathComponent("skil.li/Clipboard", isDirectory: true)
     }
 
+    let files: ClipboardArchive
+    var encrypted: Bool { files.encrypted }
+    private let writer: DispatchQueue?
+    private var dirty = false
+    private var scheduled = false
+    private var saveFailed = false
+    private var closed = false
+    var isClosed: Bool { lock.withLock { closed } }
+    var problem: String? {
+        lock.withLock {
+            files.problem?.localizedDescription ?? (saveFailed ? "Could not save clipboard history. Check available disk space and retry." : nil)
+        }
+    }
+
     /// With `inMemory: true` only SQLite lives in memory. Images and link
     /// previews still use `folder`, so tests supply a temporary directory.
-    init(folder: URL, inMemory: Bool = false) throws {
+    init(folder: URL, inMemory: Bool = false, provider: (any ClipboardKeyProvider)? = nil) throws {
         self.folder = folder
-        let manager = FileManager.default
-        try manager.createDirectory(at: folder.appendingPathComponent("images", isDirectory: true), withIntermediateDirectories: true)
-        try manager.createDirectory(at: folder.appendingPathComponent("previews", isDirectory: true), withIntermediateDirectories: true)
-        // What people copy is private: only the user reads this folder.
-        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
-        let path = inMemory ? ":memory:" : folder.appendingPathComponent("history.sqlite").path
+        files = try ClipboardArchive(opening: folder, provider: provider)
+        writer = files.encrypted ? DispatchQueue(label: "skil.li.clipboard.save", qos: .utility) : nil
+        let path = encrypted || inMemory ? ":memory:" : files.url(ClipboardArchive.database, .database).path
         guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else {
-            let message = db.map { String(cString: sqlite3_errmsg($0)) } ?? "cannot open"
-            sqlite3_close(db)
-            db = nil
-            throw StoreError.sqlite(message)
+            throw StoreError.sqlite(db.map { String(cString: sqlite3_errmsg($0)) } ?? "cannot open")
+        }
+        if encrypted {
+            try hydrate(files.read(ClipboardArchive.database, .database))
+            try execute("PRAGMA temp_store = MEMORY; PRAGMA journal_mode = MEMORY;")
+        } else {
+            try execute("PRAGMA journal_mode = WAL;")
         }
         try execute("""
-            PRAGMA journal_mode = WAL;
             CREATE TABLE IF NOT EXISTS items (
                 id INTEGER PRIMARY KEY,
                 kind TEXT NOT NULL,
@@ -227,6 +240,7 @@ final class ClipboardStore: @unchecked Sendable {
         } catch {
             Log.actions.error("Clipboard history, no close words: \(error.localizedDescription, privacy: .public)")
         }
+        try files.recover()
     }
 
     private static let insideWordsIndex = """
@@ -256,9 +270,112 @@ final class ClipboardStore: @unchecked Sendable {
     /// The index's own words can be read (`items_words`).
     private(set) var findsCloseWords = false
 
-    deinit {
-        sqlite3_close(db)
+    private func hydrate(_ data: Data) throws {
+        let size = Int64(data.count)
+        guard size >= 100, let buffer = sqlite3_malloc64(UInt64(size))?.assumingMemoryBound(to: UInt8.self)
+        else { throw ClipboardProtectionError.incomplete }
+        data.copyBytes(to: buffer, count: data.count)
+        // SQLite owns the allocation even on failure. RESIZEABLE lets new copies grow it.
+        guard sqlite3_deserialize(db, "main", buffer, size, size,
+                                  UInt32(SQLITE_DESERIALIZE_FREEONCLOSE | SQLITE_DESERIALIZE_RESIZEABLE)) == SQLITE_OK
+        else { throw ClipboardProtectionError.incomplete }
+        // The deserialize VFS defaults to a 1 GiB ceiling. Raising the
+        // ceiling allocates nothing and allows a large existing history to grow.
+        var limit = Int64.max
+        guard sqlite3_file_control(db, "main", SQLITE_FCNTL_SIZE_LIMIT, &limit) == SQLITE_OK, limit > size
+        else { throw StoreError.sqlite("cannot increase the in-memory history size limit") }
     }
+
+    private func snapshot() throws -> Data {
+        var size: Int64 = 0
+        guard let bytes = sqlite3_serialize(db, "main", &size, 0) else { throw StoreError.sqlite("cannot save history") }
+        // Serialization includes committed WAL pages. A memory database
+        // needs SQLite's rollback format (read/write version bytes 18–19).
+        guard size >= 100 else {
+            sqlite3_free(bytes)
+            throw ClipboardProtectionError.incomplete
+        }
+        bytes[18] = 1
+        bytes[19] = 1
+        return Data(bytesNoCopy: bytes, count: Int(size), deallocator: .custom { pointer, _ in sqlite3_free(pointer) })
+    }
+
+    /// Coalesce bursts. Only SQLite's own copy runs under the search lock.
+    /// The serial writer orders snapshots, including the final one on quit.
+    private func changed() {
+        guard let writer else { return }
+        dirty = true
+        guard !scheduled else { return }
+        scheduled = true
+        writer.asyncAfter(deadline: .now() + .milliseconds(150)) { [self] in
+            try? persist()
+        }
+    }
+
+    private func persist() throws {
+        do {
+            let data: Data? = try lock.withLock {
+                scheduled = false
+                guard dirty, !closed else { return nil }
+                let data = try snapshot()
+                dirty = false
+                return data
+            }
+            guard let data else { return }
+            try files.write(data, ClipboardArchive.database, .database)
+            lock.withLock { saveFailed = false }
+        } catch {
+            lock.withLock { dirty = true; saveFailed = true }
+            throw error
+        }
+    }
+
+    func flush() throws {
+        try writer?.sync { try persist() }
+    }
+
+    /// Stop new jobs before draining the writer. Old references (including
+    /// OCR and pending link requests) must never touch a new generation.
+    func close() throws {
+        _ = try finish(converting: false)
+    }
+
+    private func finish(converting: Bool) throws -> Data? {
+        func finishLocked() throws -> Data? {
+            try lock.withLock {
+                guard !closed else { return nil }
+                let data = dirty || converting ? try snapshot() : nil
+                if dirty, let data {
+                    try files.write(data, ClipboardArchive.database, .database)
+                    dirty = false
+                }
+                files.retire()
+                sqlite3_close(db)
+                if !converting { files.release() }
+                db = nil
+                closed = true
+                return data
+            }
+        }
+        if let writer { return try writer.sync { try finishLocked() } }
+        return try finishLocked()
+    }
+
+    /// Both directions require Keychain access now. Reauthenticate the
+    /// on-disk database before allowing an export to plaintext.
+    func convert(using provider: any ClipboardKeyProvider, checkpoint: (Bool) throws -> Void = { _ in }) throws {
+        if let failure = files.problem { throw failure }
+        let key = try ClipboardEncryption(provider: provider, createIfMissing: !encrypted)
+        if encrypted {
+            let file = files.url(ClipboardArchive.database, .database)
+            _ = try key.open(Data(contentsOf: file), kind: .database, basename: file.lastPathComponent)
+        }
+        guard let data = try finish(converting: true) else { throw ClipboardProtectionError.closed }
+        defer { files.release() }
+        try files.convert(snapshot: data, to: encrypted ? nil : key, checkpoint: checkpoint)
+    }
+
+    deinit { sqlite3_close(db) }
 
     // MARK: - Writing
 
@@ -323,7 +440,7 @@ final class ClipboardStore: @unchecked Sendable {
         var image: String?
         if let data = new.imageData {
             let name = UUID().uuidString + ".png"
-            try data.write(to: imagesFolder.appendingPathComponent(name), options: .atomic)
+            try files.write(data, name, .image)
             image = name
         }
         lock.lock()
@@ -409,10 +526,10 @@ final class ClipboardStore: @unchecked Sendable {
             if let bytes = sqlite3_column_blob(statement, 1) { formats = Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, 1))) }
         }
         sqlite3_finalize(statement)
-        let imageData = item.image.flatMap { try? Data(contentsOf: imagesFolder.appendingPathComponent($0)) }
+        let imageData = item.image.flatMap { try? files.read($0, .image) }
         var previews: [String: Data] = [:]
         for name in LinkPreviewCache.files(of: id) {
-            if let data = try? Data(contentsOf: previewsFolder.appendingPathComponent(name)) { previews[name] = data }
+            if let data = try? files.read(name, .preview) { previews[name] = data }
         }
         try run("DELETE FROM items WHERE id = ?", [.int(id)])
         removeImages(item.image.map { [$0] } ?? [])
@@ -438,7 +555,7 @@ final class ClipboardStore: @unchecked Sendable {
         }
         let idFree = try int64s("SELECT id FROM items WHERE id = ?", [.int(old.id)]).isEmpty
         if let name = old.image, let data = forgotten.imageData {
-            try data.write(to: imagesFolder.appendingPathComponent(name), options: .atomic)
+            try files.write(data, name, .image)
         }
         try run("""
             INSERT INTO items (id, kind, text, ocr, image, size, formats, app, app_name, hash, copied, copies, tags, pinned, value)
@@ -450,7 +567,7 @@ final class ClipboardStore: @unchecked Sendable {
         let id = sqlite3_last_insert_rowid(db)
         if idFree {
             for (name, data) in forgotten.previews {
-                try? data.write(to: previewsFolder.appendingPathComponent(name), options: .atomic)
+                try? files.write(data, name, .preview)
             }
         }
         return try rows("SELECT \(Self.columns) FROM items WHERE id = ?", [.int(id)])[0]
@@ -505,7 +622,7 @@ final class ClipboardStore: @unchecked Sendable {
                 let name = UUID().uuidString + ".png"
                 // Named first: one half written goes too.
                 images[copy.hash] = name
-                try data.write(to: imagesFolder.appendingPathComponent(name), options: .atomic)
+                try files.write(data, name, .image)
             }
             let added = try insert(copies, images: images, batch: batch, at: now)
             // Copied here meanwhile: no row holds its file.
@@ -517,7 +634,7 @@ final class ClipboardStore: @unchecked Sendable {
             var problem: (any Error)?
             for (hash, name) in images {
                 do {
-                    try removeImage(name)
+                    try files.remove(name, .image)
                 } catch {
                     left.append(Imported(batch: batch, hash: hash, pinned: false, image: name))
                     problem = problem ?? error
@@ -611,20 +728,13 @@ final class ClipboardStore: @unchecked Sendable {
             guard let image = copy.image else { continue }
             do {
                 guard try int64s("SELECT id FROM items WHERE image = ?", [.text(image)]).isEmpty else { continue }
-                try removeImage(image)
+                try files.remove(image, .image)
             } catch {
                 left.append(copy)
                 problem = problem ?? error
             }
         }
         return (gone, kept, left, problem)
-    }
-
-    /// Gone, or not there.
-    private func removeImage(_ name: String) throws {
-        do {
-            try FileManager.default.removeItem(at: imagesFolder.appendingPathComponent(name))
-        } catch CocoaError.fileNoSuchFile {}
     }
 
     /// Drops what was copied before `cutoff`, but for the pinned copies.
@@ -655,14 +765,12 @@ final class ClipboardStore: @unchecked Sendable {
         defer { lock.unlock() }
         cleared += 1
         try run("DELETE FROM items", [])
+        // Reclaim deleted pages even if a media file could not be removed.
+        let media = Result { try files.clearMedia() }
         try execute("INSERT INTO items_fts (items_fts) VALUES ('rebuild');")
         if findsInsideWords { try execute("INSERT INTO items_sub (items_sub) VALUES ('rebuild');") }
         try execute("VACUUM;")
-        let manager = FileManager.default
-        for file in ((try? manager.contentsOfDirectory(at: imagesFolder, includingPropertiesForKeys: nil)) ?? [])
-            + ((try? manager.contentsOfDirectory(at: previewsFolder, includingPropertiesForKeys: nil)) ?? []) {
-            try? manager.removeItem(at: file)
-        }
+        try media.get()
     }
 
     /// The copies of before `value` was kept: what each is, read once, a
@@ -703,27 +811,27 @@ final class ClipboardStore: @unchecked Sendable {
     /// Link previews whose copy is gone (removed while skil.li was not
     /// running, or by an older version): removed. Off the main thread.
     func sweepPreviews() {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: previewsFolder.path)) ?? []
+        let names = (try? files.names(.preview)) ?? []
         guard !names.isEmpty else { return }
         lock.lock()
         let ids = Set((try? int64s("SELECT id FROM items", [])) ?? [])
         lock.unlock()
         for name in LinkPreviewCache.orphans(among: names, kept: ids) {
-            try? FileManager.default.removeItem(at: previewsFolder.appendingPathComponent(name))
+            try? files.remove(name, .preview)
         }
     }
 
     private func removePreviews(of ids: [Int64]) {
         for id in ids {
             for name in LinkPreviewCache.files(of: id) {
-                try? FileManager.default.removeItem(at: previewsFolder.appendingPathComponent(name))
+                try? files.remove(name, .preview)
             }
         }
     }
 
     private func removeImages(_ names: [String]) {
         for name in names {
-            try? FileManager.default.removeItem(at: imagesFolder.appendingPathComponent(name))
+            try? files.remove(name, .image)
         }
     }
 
@@ -856,7 +964,12 @@ final class ClipboardStore: @unchecked Sendable {
     }
 
     func imageURL(_ item: Item) -> URL? {
-        item.image.map { imagesFolder.appendingPathComponent($0) }
+        guard !encrypted else { return nil }
+        return item.image.map { files.url($0, .image) }
+    }
+
+    func imageData(_ item: Item) -> Data? {
+        item.image.flatMap { try? files.read($0, .image) }
     }
 
     // MARK: - SQLite
@@ -885,6 +998,7 @@ final class ClipboardStore: @unchecked Sendable {
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
     private func execute(_ sql: String) throws {
+        guard !closed else { throw ClipboardProtectionError.closed }
         var error: UnsafeMutablePointer<CChar>?
         guard sqlite3_exec(db, sql, nil, nil, &error) == SQLITE_OK else {
             let message = error.map { String(cString: $0) } ?? "error"
@@ -894,6 +1008,7 @@ final class ClipboardStore: @unchecked Sendable {
     }
 
     private func prepare(_ sql: String, _ values: [Value]) throws -> OpaquePointer? {
+        guard !closed else { throw ClipboardProtectionError.closed }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
             throw StoreError.sqlite(String(cString: sqlite3_errmsg(db)))
@@ -913,11 +1028,13 @@ final class ClipboardStore: @unchecked Sendable {
     }
 
     private func run(_ sql: String, _ values: [Value]) throws {
+        if encrypted, let problem = files.problem { throw problem }
         let statement = try prepare(sql, values)
         defer { sqlite3_finalize(statement) }
         guard sqlite3_step(statement) == SQLITE_DONE else {
             throw StoreError.sqlite(String(cString: sqlite3_errmsg(db)))
         }
+        if sqlite3_changes(db) > 0 { changed() }
     }
 
     /// Copies holding words close to the ones typed, when the words as

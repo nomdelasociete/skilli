@@ -56,6 +56,35 @@ Two more ways to paste:
   key each, newest first. Copy five things, paste them in five places.
 - **Paste Latest Screenshot**: your last screenshot, in the app in front.
 
+### Encrypt copies on this Mac
+
+Open **Settings → Clipboard → Advanced** and turn on **Encrypt clipboard
+history**. It starts off. While skil.li converts your existing copies,
+it pauses recording. Allow enough space for a second copy of the history.
+
+The history, pictures and link previews are encrypted on disk with
+AES-256-GCM. The key stays in this Mac’s Keychain. Search and text
+recognition still work. Keeping the database in memory uses more RAM
+for a long history. You can paste pictures and view them with **⌘Y**.
+Dragging a picture offers image data, so apps that need a file may
+decline it. Actions that require a picture’s file are hidden.
+
+Encryption covers skil.li’s saved history. The current system clipboard,
+original screenshots, earlier backups and what you paste elsewhere have
+their own protection. Settings → Privacy shows whether encryption is on.
+
+If the history locks, unlock your keychain and click **Retry** in
+Settings → Clipboard. If the key is missing, you need the original key.
+If the database has changed, restore it from a matching backup. After an
+interrupted conversion, Clipboard and Privacy warn you if a readable
+copy remains on disk. Unlock and retry so skil.li can check the encrypted
+history and finish removing the readable copy.
+
+A damaged picture or link preview affects only that copy. Restore the
+file from a matching backup or select the copy and press **⌘⌫** to
+forget it. Turning encryption off requires the key, writes readable files
+again and keeps the key for older encrypted copies.
+
 ## Snippets
 
 Text you type often (an address, a signature, an IBAN, a reply), saved
