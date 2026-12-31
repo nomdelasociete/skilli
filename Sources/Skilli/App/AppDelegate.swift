@@ -2393,7 +2393,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         context.reopen = { [weak self] in
             guard case .normal = self?.mode else { return }
             Relaunch.afterExit()
-            NSApp.terminate(nil)
+            // Leave the restore Task before AppKit enters its termination
+            // loop. A pending clipboard conversion needs the main actor.
+            let main = CFRunLoopGetMain()
+            CFRunLoopPerformBlock(main, CFRunLoopMode.commonModes.rawValue) {
+                MainActor.assumeIsolated { NSApp.terminate(nil) }
+            }
+            CFRunLoopWakeUp(main)
         }
         context.editLayout = { [layoutEditor] layout in
             if let layout { layoutEditor.edit(layout) } else { layoutEditor.capture(name: "") }

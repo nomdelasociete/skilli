@@ -4,7 +4,8 @@ import CoreText
 import CryptoKit
 import ImageIO
 import Vision
-import SkilliCore
+@testable import SkilliCore
+import SQLite3
 import XCTest
 
 final class ClipboardEncryptionTests: XCTestCase {
@@ -216,6 +217,51 @@ final class ClipboardEncryptionTests: XCTestCase {
     }
 
     private var stage: URL { root.appendingPathComponent(".Clipboard-conversion") }
+
+    func testEncryptedImportAndUndoAcrossReopen() throws {
+        try ClipboardStore(folder: folder).convert(using: key)
+        let store = try open()
+        let picture = ImportPlan.Copy(content: .pictureFile("picture.png", size: "1 × 1"),
+                                      hash: ImportPlan.hash("image", image), appName: nil, copiedAt: .now,
+                                      pinned: false, ocr: "Imported lighthouse")
+        let batch = try store.add(imported: [picture]) { _ in image }
+        let item = try XCTUnwrap(store.search("lighthouse").first)
+        let name = try XCTUnwrap(item.image)
+        let encrypted = store.files.url(name, .image)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: store.imagesFolder.path), [name + ".enc"])
+        XCTAssertNil(try Data(contentsOf: encrypted).range(of: image))
+        try store.close()
+
+        let reopened = try open()
+        XCTAssertEqual(reopened.imageData(try XCTUnwrap(reopened.search("lighthouse").first)), image)
+        let back = try reopened.takeBack(batch)
+        XCTAssertEqual(back.gone, [item.id])
+        XCTAssertTrue(back.left.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: encrypted.path))
+        try reopened.close()
+        XCTAssertEqual(try open().count, 0)
+    }
+
+    func testClearReclaimsSQLitePagesWhenMediaCleanupFails() throws {
+        let store = try ClipboardStore(folder: folder)
+        let words = String(repeating: "private ", count: 10_000)
+        try store.add(.init(kind: .text, text: words, hash: "large"))
+        // A missing media folder forces an error even under elevated permissions.
+        try FileManager.default.removeItem(at: store.previewsFolder)
+        XCTAssertThrowsError(try store.clear())
+        XCTAssertEqual(store.count, 0)
+        try store.close()
+
+        var db: OpaquePointer?
+        let path = folder.appendingPathComponent("history.sqlite").path
+        XCTAssertEqual(sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        var statement: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(db, "PRAGMA freelist_count", -1, &statement, nil), SQLITE_OK)
+        defer { sqlite3_finalize(statement) }
+        XCTAssertEqual(sqlite3_step(statement), SQLITE_ROW)
+        XCTAssertEqual(sqlite3_column_int(statement, 0), 0)
+    }
 
     func testClearRemovesAllMediaIncludingUnexpectedEntries() throws {
         try seeded().convert(using: key)

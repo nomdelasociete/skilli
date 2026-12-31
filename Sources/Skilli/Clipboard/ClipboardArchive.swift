@@ -183,11 +183,15 @@ final class ClipboardArchive: @unchecked Sendable {
         }
     }
 
-    func remove(_ name: String, _ kind: Kind) {
-        gate.withLock {
-            guard !retired, failure == nil, !name.contains("/"), name != ".", name != ".." else { return }
+    /// Imports need to report failed deletions so Undo can retry them.
+    func remove(_ name: String, _ kind: Kind) throws {
+        try gate.withLock {
+            try check()
+            guard !name.contains("/"), name != ".", name != ".." else { throw ClipboardProtectionError.incomplete }
             let file = url(name, kind)
-            if (try? manager.removeItem(at: file)) != nil { damaged.remove(file) }
+            do { try manager.removeItem(at: file) }
+            catch CocoaError.fileNoSuchFile {}
+            damaged.remove(file)
         }
     }
 

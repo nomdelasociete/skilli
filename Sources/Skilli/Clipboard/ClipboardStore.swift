@@ -622,7 +622,7 @@ final class ClipboardStore: @unchecked Sendable {
                 let name = UUID().uuidString + ".png"
                 // Named first: one half written goes too.
                 images[copy.hash] = name
-                try data.write(to: imagesFolder.appendingPathComponent(name), options: .atomic)
+                try files.write(data, name, .image)
             }
             let added = try insert(copies, images: images, batch: batch, at: now)
             // Copied here meanwhile: no row holds its file.
@@ -634,7 +634,7 @@ final class ClipboardStore: @unchecked Sendable {
             var problem: (any Error)?
             for (hash, name) in images {
                 do {
-                    try removeImage(name)
+                    try files.remove(name, .image)
                 } catch {
                     left.append(Imported(batch: batch, hash: hash, pinned: false, image: name))
                     problem = problem ?? error
@@ -728,20 +728,13 @@ final class ClipboardStore: @unchecked Sendable {
             guard let image = copy.image else { continue }
             do {
                 guard try int64s("SELECT id FROM items WHERE image = ?", [.text(image)]).isEmpty else { continue }
-                try removeImage(image)
+                try files.remove(image, .image)
             } catch {
                 left.append(copy)
                 problem = problem ?? error
             }
         }
         return (gone, kept, left, problem)
-    }
-
-    /// Gone, or not there.
-    private func removeImage(_ name: String) throws {
-        do {
-            try FileManager.default.removeItem(at: imagesFolder.appendingPathComponent(name))
-        } catch CocoaError.fileNoSuchFile {}
     }
 
     /// Drops what was copied before `cutoff`, but for the pinned copies.
@@ -772,10 +765,12 @@ final class ClipboardStore: @unchecked Sendable {
         defer { lock.unlock() }
         cleared += 1
         try run("DELETE FROM items", [])
-        try files.clearMedia()
+        // Reclaim deleted pages even if a media file could not be removed.
+        let media = Result { try files.clearMedia() }
         try execute("INSERT INTO items_fts (items_fts) VALUES ('rebuild');")
         if findsInsideWords { try execute("INSERT INTO items_sub (items_sub) VALUES ('rebuild');") }
         try execute("VACUUM;")
+        try media.get()
     }
 
     /// The copies of before `value` was kept: what each is, read once, a
@@ -822,21 +817,21 @@ final class ClipboardStore: @unchecked Sendable {
         let ids = Set((try? int64s("SELECT id FROM items", [])) ?? [])
         lock.unlock()
         for name in LinkPreviewCache.orphans(among: names, kept: ids) {
-            files.remove(name, .preview)
+            try? files.remove(name, .preview)
         }
     }
 
     private func removePreviews(of ids: [Int64]) {
         for id in ids {
             for name in LinkPreviewCache.files(of: id) {
-                files.remove(name, .preview)
+                try? files.remove(name, .preview)
             }
         }
     }
 
     private func removeImages(_ names: [String]) {
         for name in names {
-            files.remove(name, .image)
+            try? files.remove(name, .image)
         }
     }
 
