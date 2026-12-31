@@ -40,9 +40,11 @@ final class AIActionController {
     private var failureAction: (() -> Void)?
     private var outsideClickMonitor: Any?
     /// The question in the card, waiting for its answer.
-    private var question: Question?
+    private var question: Question? {
+        didSet { if (question == nil) != (oldValue == nil) { updateCardKeys() } }
+    }
     /// "Allow …?" in the card, waiting for the user.
-    private var approval: CheckedContinuation<ToolApproval, Never>?
+    private var approval: CheckedContinuation<ToolApproval, Never>? { didSet { updateCardKeys() } }
     /// The card offers no Always: ⌘↩ allows once.
     private var approvalOnce = false
     /// What one of the user's rules did to a step not shown yet, by the
@@ -236,10 +238,10 @@ final class AIActionController {
     /// Done when Return confirms it in the card (`confirm`).
     private var pendingConfirmed: (@MainActor () throws -> Void)?
     /// Done when ⌘Z asks for it while the undo card shows (`offerUndo`).
-    private var pendingUndo: (@MainActor () throws -> Void)?
+    private var pendingUndo: (@MainActor () throws -> Void)? { didSet { updateCardKeys() } }
     /// The text of the note the card shows (`notify`): a note takes only
     /// esc; ↩ and ⌘C typed meanwhile belong to the app in front.
-    private var noteText: String?
+    private var noteText: String? { didSet { updateCardKeys() } }
     /// An approval or a question an agent put up while the user was not
     /// asking for it: keys typed in its first moment are not answers.
     private var unpromptedSince: ContinuousClock.Instant?
@@ -887,6 +889,22 @@ final class AIActionController {
 
     // MARK: - Keys (from the event tap)
 
+    var onCardKeys: ((TapCard) -> Void)?
+
+    /// Passive cards leave ordinary typing on the tap's pass-through path.
+    func updateCardKeys() {
+        guard let onCardKeys else { return }
+        if !popover.isVisible { onCardKeys(.hidden) }
+        else if pendingUndo != nil { onCardKeys(.undo) }
+        else if showingNote { onCardKeys(.note) }
+        else { onCardKeys(.interactive) }
+    }
+
+    private var showingNote: Bool {
+        guard let noteText else { return false }
+        return approval == nil && question == nil && popover.shownText == noteText
+    }
+
     /// ⌘Z while the undo card shows: undone, the card goes (or says why it
     /// could not). The only key the card takes while the launcher is open
     /// over it (`AppDelegate`'s `interceptForAI`).
@@ -910,7 +928,7 @@ final class AIActionController {
         let code = Int(keyCode)
         // A note (a reading, what happened out of sight) never takes keys
         // typed in the app in front: esc closes it, it goes by itself.
-        if let noteText, popover.shownText == noteText, approval == nil, question == nil {
+        if showingNote {
             guard modifiers.isEmpty, code == kVK_Escape else { return false }
             dismiss()
             return true
@@ -3001,9 +3019,9 @@ extension AIActionController: ToolPresenter {
         if let skillie = SkillieCall.id, var lent = lentCard, lent.skillie == skillie, lent.calls > 0 {
             lent.calls -= 1
             lentCard = lent
-            noteText = lent.working
             popover.present(title: lent.caller, at: nearSelection())
             popover.fail(lent.working, status: lent.caller, hints: [("Close", "esc")])
+            noteText = lent.working
             return
         }
         guard servesOutsideAgent else { return }
@@ -3532,8 +3550,8 @@ extension AIActionController: ToolPresenter {
         Task {
             if showsWorking {
                 await takeCardForOutsideAgent(caller)
-                noteText = working
                 popover.fail(working, status: caller, hints: [("Close", "esc")])
+                noteText = working
                 if let skillie { lentCard = LentCard(skillie: skillie, caller: caller, working: working) }
             }
             let message: String
@@ -3587,8 +3605,8 @@ extension AIActionController: ToolPresenter {
                 guard !message.isEmpty else { return }
                 await takeCardForOutsideAgent(caller)
             }
-            noteText = message
             popover.fail(message, status: caller, hints: [("Close", "esc")], color: .labelColor)
+            noteText = message
             let lines = message.split(separator: "\n", omittingEmptySubsequences: true).count
             try? await Task.sleep(for: .seconds(lines > 1 && perLine > 0 ? min(seconds + perLine * Double(lines - 1), max(seconds, 20)) : seconds))
             if popover.shownText == message { releaseCardForOutsideAgent() }
@@ -3611,8 +3629,8 @@ extension AIActionController: ToolPresenter {
         Task {
             // The card's title is already the caller.
             await takeCardForOutsideAgent(caller)
-            noteText = message
             popover.fail(message, hints: [("Close", "esc")])
+            noteText = message
             try? await Task.sleep(for: .seconds(seconds))
             if popover.shownText == message { releaseCardForOutsideAgent() }
         }

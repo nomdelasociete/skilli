@@ -9,7 +9,7 @@ import os
 @MainActor
 final class EventTap {
     enum Verdict { case pass, swallow }
-    typealias Handler = @Sendable (CGEventType, CGEvent) -> Verdict
+    typealias Handler = @Sendable (CGEventTapProxy, CGEventType, CGEvent) -> Verdict
     private let handler: Handler
     private var session: TapSession?
     private let timeoutCount = OSAllocatedUnfairLock(initialState: 0)
@@ -129,13 +129,13 @@ private final class TapSession: @unchecked Sendable {
         finished.wait()
     }
 
-    func process(_ type: CGEventType, _ event: CGEvent) -> Bool {
+    func process(_ proxy: CGEventTapProxy, _ type: CGEventType, _ event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if type == .tapDisabledByTimeout { timeouts.withLock { $0 += 1 } }
-            _ = handler(type, event)
+            _ = handler(proxy, type, event)
             guard EventTap.isPermitted() else {
                 Log.input.error("Event tap was disabled (\(type.rawValue)) and Accessibility is gone")
-                DispatchQueue.main.async { [self] in accessLost(self) }
+                onKeyboardRunLoop { [self] in accessLost(self) }
                 return false
             }
             if let port, CFMachPortIsValid(port) { CGEvent.tapEnable(tap: port, enable: true) }
@@ -143,7 +143,7 @@ private final class TapSession: @unchecked Sendable {
             return false
         }
         guard event.getIntegerValueField(.eventSourceUserData) != SyntheticKeys.marker else { return false }
-        return handler(type, event) == .swallow
+        return handler(proxy, type, event) == .swallow
     }
 }
 
@@ -152,7 +152,7 @@ private func skilliEventTapCallback(
 ) -> Unmanaged<CGEvent>? {
     guard let refcon else { return Unmanaged.passUnretained(event) }
     let session = Unmanaged<TapSession>.fromOpaque(refcon).takeUnretainedValue()
-    return session.process(type, event) ? nil : Unmanaged.passUnretained(event)
+    return session.process(proxy, type, event) ? nil : Unmanaged.passUnretained(event)
 }
 
 /// The permission probe's: it listens to nothing and is dropped at once.
@@ -178,4 +178,14 @@ extension Modifiers {
 
 extension CGEventFlags {
     static let hyper: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift]
+}
+
+/// Common modes include AppKit's modal panel loop. Enqueue only, even when
+/// an action is presenting a dialog from another keyboard effect.
+nonisolated func onKeyboardRunLoop(_ body: @escaping @MainActor @Sendable () -> Void) {
+    let loop = CFRunLoopGetMain()
+    CFRunLoopPerformBlock(loop, CFRunLoopMode.commonModes.rawValue) {
+        MainActor.assumeIsolated { body() }
+    }
+    CFRunLoopWakeUp(loop)
 }

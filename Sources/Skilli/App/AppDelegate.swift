@@ -849,7 +849,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         router.onHyperChange = { [weak self] held, tapped in self?.shownWelcome?.hyperChanged(held: held, tapped: tapped) }
         launcher.onTypingWindowChange = { [weak router] in router?.launcherWindowChanged($0) }
         router.launcherReady = { [weak self] in self?.launcher.readyForTyping == true }
-        aiActions.popover.onVisibilityChange = { [weak router] in router?.cardVisibilityChanged($0) }
+        aiActions.onCardKeys = { [weak router] in router?.cardChanged($0) }
+        aiActions.popover.onVisibilityChange = { [weak self] _ in self?.aiActions.updateCardKeys() }
+        router.launcherVisible = { [weak self] in self?.launcher.isVisible == true }
         router.forwardToLauncher = { [weak self] event in
             self?.launcher.deliver(event) ?? false
         }

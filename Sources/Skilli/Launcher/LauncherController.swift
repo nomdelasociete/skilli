@@ -922,7 +922,6 @@ final class LauncherController: NSObject {
     func toggle(into link: Quicklink, triggeredAt: ContinuousClock.Instant) {
         guard link.takesQuery, !link.keyword.isEmpty else {
             if isVisible { hide() }
-            // Out of the event tap: opening may ask the browser for its tabs.
             DispatchQueue.main.async { [weak self] in
                 guard let url = link.address(for: "") else { return }
                 self?.onQuicklinkUsed?(link.id)

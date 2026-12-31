@@ -3,6 +3,13 @@ import Carbon.HIToolbox
 import SkilliCore
 import os
 
+/// A copy of the callback argument, transferred through the routing lock.
+/// The posting path makes its own copy before changing flags or a marker.
+private struct TapKey: @unchecked Sendable {
+    let event: CGEvent
+    static let replayPrefix: Int64 = 0x534B_5250_0000_0000
+}
+
 /// Turns raw key events into Hyper state, chords, and binding outcomes.
 ///
 /// Swallowed key-downs remember their key code so the matching key-up (and
@@ -11,13 +18,16 @@ import os
 final class KeyRouter {
     typealias ActionHandler = @MainActor (SkilliAction, ContinuousClock.Instant) -> Void
 
-    private nonisolated let routing: OSAllocatedUnfairLock<TapRouting>
+    private typealias Routing = TapRouting<SkilliAction, TapKey>
+    private nonisolated let routing: OSAllocatedUnfairLock<Routing>
+    private var transition: UInt64?
+    private var windowOwner: UInt64 = 0
     private let layout: KeyboardLayout
     private let overlay: LeaderOverlay
     private let onAction: ActionHandler
     private var expiryTimer: Timer?
-    private lazy var tap = EventTap { [weak self] type, event in
-        self?.handle(type, event) ?? .pass
+    private lazy var tap = EventTap { [weak self] proxy, type, event in
+        self?.handle(proxy, type, event) ?? .pass
     }
     private lazy var secureHotKeys = SecureInputHotKeys(
         layout: layout, triggers: routing.withLock { $0.triggers },
@@ -36,14 +46,9 @@ final class KeyRouter {
             // Arm before activating the app: as soon as Secure Input lifts
             // the tap can already receive the first letter.
             let now = ContinuousClock.now
-            let decision = self.routing.withLock { state in
-                state.swallowed.insert(code)
-                state.hyper.noteKeyWhileHeld()
-                state.engine.cancel()
-                return state.fire(.toggleLauncher, at: now)
-            }
-            self.armDeadline(decision.effect)
-            self.performBinding(decision.effect, at: now)
+            let effect = self.routing.withLock { $0.secureSummon(code: code, at: now) }
+            self.armDeadline(effect)
+            self.perform(effect)
         }
     )
 
@@ -54,7 +59,9 @@ final class KeyRouter {
         overlay: LeaderOverlay,
         onAction: @escaping ActionHandler
     ) {
-        routing = OSAllocatedUnfairLock(initialState: TapRouting(engine: engine, triggers: triggerKeyCodes, keys: layout.keysByCode))
+        routing = OSAllocatedUnfairLock(initialState: Routing(
+            engine: engine, triggers: triggerKeyCodes, keys: layout.keysByCode,
+            toggle: .toggleLauncher, opens: { $0.mayOpenLauncher }))
         self.layout = layout
         self.overlay = overlay
         self.onAction = onAction
@@ -80,19 +87,8 @@ final class KeyRouter {
         stopWatchingSecureInput()
         tap.stop()
         endSequence()
-        let plan = routing.withLock { state in
-            let plan = state.interrupt()
-            state.installation &+= 1
-            state.deferred = 0
-            state.hyper.release()
-            state.heldTrigger = nil
-            state.engine.cancel()
-            state.swallowed.removeAll()
-            state.launcherKeys.removeAll()
-            state.buffer = .init()
-            return plan
-        }
-        Self.repost(plan)
+        let effect = routing.withLock { $0.stop() }
+        if case .post(let items, _) = effect { post(items, marker: nil, proxy: nil) }
     }
 
     /// Accessibility gone while the tap ran (`EventTap.onAccessLost`).
@@ -122,15 +118,18 @@ final class KeyRouter {
 
     var launcherReady: () -> Bool = { false }
 
+    var launcherVisible: () -> Bool = { false }
+
     func launcherWindowChanged(_ number: Int?) {
-        routing.withLock {
-            $0.launcherWindow = number
-            if number == nil { $0.cancel() }
+        if number != nil {
+            windowOwner = transition ?? routing.withLock { $0.generation }
         }
+        let owner = transition ?? windowOwner
+        routing.withLock { $0.windowChanged(number, generation: owner) }
     }
 
-    func cardVisibilityChanged(_ visible: Bool) {
-        routing.withLock { $0.card = visible }
+    func cardChanged(_ card: TapCard) {
+        routing.withLock { $0.card = card }
     }
 
     func watchSnippetReturn(_ enabled: Bool) {
@@ -138,7 +137,10 @@ final class KeyRouter {
     }
 
     /// Tap the Hyper trigger alone to send Escape (Settings → Keys).
-    var tapSendsEscape = true
+    var tapSendsEscape: Bool {
+        get { routing.withLock { $0.tapSendsEscape } }
+        set { routing.withLock { $0.tapSendsEscape = newValue } }
+    }
 
     /// Our Hyper trigger pressed (true) or released (false; `tapped` when
     /// alone, which sends Escape): the welcome's live Hyper Key step.
@@ -197,100 +199,144 @@ final class KeyRouter {
     private var secureWatch: Timer?
     private var secureInputSeen = false
 
-    /// Runs on the source thread. Only value-state decisions under lock,
-    /// followed by one-way, FIFO dispatch. In particular no AppKit access,
-    /// even when the previous key has main busy showing the launcher.
-    private nonisolated func handle(_ type: CGEventType, _ event: CGEvent) -> EventTap.Verdict {
+    /// Runs on the source thread. No AppKit, main-queue waits or borrowed
+    /// Core Graphics references escape the callback.
+    private nonisolated func handle(_ proxy: CGEventTapProxy, _ type: CGEventType, _ event: CGEvent) -> EventTap.Verdict {
         guard type == .keyDown || type == .keyUp else {
             let click = type == .leftMouseDown || type == .rightMouseDown || type == .otherMouseDown
             let window = click ? Int(event.getIntegerValueField(.mouseEventWindowUnderMousePointer)) : nil
-            Self.repost(routing.withLock { state in
-                if let window, state.launcherWindow == window { return .wait }
-                return state.interrupt()
-            })
+            let effect: Routing.Effect = routing.withLock { state in
+                if let window, state.launcherWindow == window { return .none }
+                return state.interrupt(inCallback: click)
+            }
+            emit(effect, proxy: click ? proxy : nil)
             return .pass
         }
-        guard let key = TapKey(type, event) else { return .pass }
-        let (decision, installation) = routing.withLock { ($0.route(key), $0.installation) }
-        if decision.hyper { event.flags.formUnion(.hyper) }
-        switch decision.effect {
-        case .none: break
-        case .spill(let plan): Self.repost(plan)
-        default:
-            armDeadline(decision.effect)
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.routing.withLock({ $0.installation == installation }) else {
-                    if case .consult = decision.effect { key.repost() }
-                    return
-                }
-                self.perform(decision.effect, key: key)
-            }
+        let marker = event.getIntegerValueField(.eventSourceUserData)
+        if marker >> 32 == TapKey.replayPrefix >> 32 {
+            let effects = routing.withLock { $0.acknowledge(UInt32(truncatingIfNeeded: marker), now: .now) }
+            // The acknowledgement itself still has to pass. Inserting a
+            // follower through this proxy would put it before that event.
+            for effect in effects { emit(effect) }
+            return .pass
         }
-        return decision.swallow ? .swallow : .pass
+        guard let copy = event.copy() else { return .pass }
+        let key = Routing.Stroke(TapKey(event: copy), at: .now,
+            code: UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode)),
+            input: type == .keyUp ? .up : event.getIntegerValueField(.keyboardEventAutorepeat) != 0 ? .autoRepeat : .down,
+            modifiers: Modifiers(event.flags))
+        let effect = routing.withLock { $0.receive(key) }
+        if case .pass(let hyper, let observe) = effect {
+            if hyper { event.flags.formUnion(.hyper) }
+            if let observe { emit(.observe(observe)) }
+            return .pass
+        }
+        emit(effect, proxy: proxy)
+        return .swallow
     }
 
-    private nonisolated static func repost(_ plan: TapRouting.Buffer.Plan) {
-        if case .repostAndFinish(let entries) = plan {
-            for entry in entries { entry.payload.repost() }
-        }
-    }
-
-    /// Independent of the main run loop, even if no more keys come.
-    private nonisolated func armDeadline(_ effect: TapRouting.Effect) {
-        guard case .binding(_, let id?) = effect else { return }
-        for seconds in [1, 2] {
-            DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .seconds(seconds)) { [weak self] in
-                guard let self else { return }
-                Self.repost(self.routing.withLock { $0.generation == id ? $0.plan(ready: false) : .wait })
-            }
-        }
-    }
-
-    private func perform(_ effect: TapRouting.Effect, key: TapKey) {
+    private nonisolated func emit(_ effect: Routing.Effect, proxy: CGEventTapProxy? = nil) {
         switch effect {
-        case .none: break
-        case .spill(let plan): Self.repost(plan)
-        case .record: _ = recordHandler?(key.event)
-        case .launcher: _ = forwardToLauncher?(key.event)
-        case .repeatAI: _ = repeatForAI?(key.event)
-        case .typed: _ = onTypedKey?(key.event)
-        case .binding, .close: performBinding(effect, at: key.time)
-        case .trigger(let held, let tapped, let cancel):
+        case .none, .pass: return
+        case .post(let items, let marker):
+            post(items, marker: marker, proxy: marker == nil ? proxy : nil)
+            return
+        case .trigger(_, _, _, true):
+            // A Hyper tap precedes the very next physical key, even if
+            // main is busy. tapPostEvent skips upstream taps.
+            post([.escape], marker: nil, proxy: proxy)
+        default: break
+        }
+        armDeadline(effect)
+        let installation = routing.withLock { $0.installation }
+        onKeyboardRunLoop { [weak self] in
+            guard let self, self.routing.withLock({ $0.installation == installation }) else { return }
+            self.perform(effect)
+        }
+    }
+
+    private nonisolated func post(_ items: [Routing.Output], marker: UInt32?, proxy: CGEventTapProxy?) {
+        func send(_ event: CGEvent, last: Bool) {
+            let tag = last ? marker.map { TapKey.replayPrefix | Int64($0) } : nil
+            event.setIntegerValueField(.eventSourceUserData, value: tag ?? SyntheticKeys.marker)
+            if let proxy { event.tapPostEvent(proxy) }
+            else { event.post(tap: .cgSessionEventTap) }
+        }
+        for (index, item) in items.enumerated() {
+            let last = index == items.count - 1
+            switch item {
+            case .key(let key, let hyper):
+                guard let event = key.event.copy() else { continue }
+                if hyper { event.flags.formUnion(.hyper) }
+                send(event, last: last)
+            case .escape:
+                let source = CGEventSource(stateID: .privateState)
+                for down in [true, false] {
+                    guard let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_Escape), keyDown: down) else { continue }
+                    event.flags = []
+                    send(event, last: last && !down)
+                }
+            }
+        }
+        if let marker {
+            DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .milliseconds(100)) { [weak self] in
+                guard let self else { return }
+                let effects = self.routing.withLock { $0.acknowledge(marker, now: .now, timeout: true) }
+                for effect in effects { self.emit(effect) }
+            }
+        }
+    }
+
+    private nonisolated func armDeadline(_ effect: Routing.Effect) {
+        let queue = DispatchQueue.global(qos: .userInteractive)
+        switch effect {
+        case .consult(let ticket):
+            queue.asyncAfter(deadline: .now() + .milliseconds(250)) { [weak self] in
+                guard let self else { return }
+                self.emit(self.routing.withLock { $0.expire(ticket, now: .now) })
+            }
+        case .binding(_, .open(let id), _):
+            for seconds in [1, 2] {
+                queue.asyncAfter(deadline: .now() + .seconds(seconds)) { [weak self] in
+                    guard let self else { return }
+                    self.emit(self.routing.withLock { $0.plan(id, ready: false, now: .now) })
+                }
+            }
+        default: break
+        }
+    }
+
+    private func perform(_ effect: Routing.Effect) {
+        switch effect {
+        case .none, .pass, .post: break
+        case .repeatAI(let key): _ = repeatForAI?(key.event)
+        case .observe(let key): _ = onTypedKey?(key.event)
+        case .binding(let outcome, let change, let time):
+            performBinding(outcome, change: change, at: time)
+        case .trigger(let held, let tapped, let cancel, _):
             if !IsSecureEventInputEnabled() { _ = secureHotKeys.triggerReturnedToTap() }
             if held { watchSecureInput() } else { stopWatchingSecureInput() }
             onHyperChange?(held, tapped)
             if cancel { endSequence() }
-            else if tapped && tapSendsEscape { SyntheticKeys.press(CGKeyCode(kVK_Escape)) }
-        case .consult:
-            // No lock across a callback: a recording may replace bindings,
-            // a key may close the card, and opening can pump the run loop.
-            let input = routing.withLock { $0.aiInput(key) }
-            let took = input.map { interceptForAI?($0.0, $0.1, key.code, key.event) == true } ?? false
-            let decision = routing.withLock { $0.route(key, consulted: true, aiTook: took) }
-            if decision.swallow {
-                // A summon has now armed its own ring. New arrivals can
-                // use it while main is busy ordering in the panel.
-                routing.withLock { $0.deferred -= 1 }
-                armDeadline(decision.effect)
-                perform(decision.effect, key: key)
-            } else {
-                if case .typed = decision.effect, onTypedKey?(key.event) == true {
-                    _ = routing.withLock { $0.swallowed.insert(key.code) }
-                } else {
-                    if decision.hyper { key.event.flags.formUnion(.hyper) }
-                    key.repost()
-                }
-                routing.withLock { $0.deferred -= 1 }
+        case .consult(let ticket):
+            guard let work = routing.withLock({ $0.claim(ticket, now: .now) }) else { return }
+            let event = work.key.payload.event
+            let took: Bool
+            switch work.request {
+            case .ai(let key, let modifiers):
+                took = interceptForAI?(key, modifiers, work.key.code, event) == true
+            case .snippet: took = onTypedKey?(event) == true
+            case .launcher: took = forwardToLauncher?(event) == true
+            case .record(let hyper):
+                if hyper { event.flags.formUnion(.hyper) }
+                took = recordHandler?(event) == true
             }
+            let effects = routing.withLock { $0.complete(ticket, took: took, now: .now) }
+            for next in effects { emit(next) }
         }
     }
 
-    private func performBinding(_ effect: TapRouting.Effect, at time: ContinuousClock.Instant) {
-        guard case .binding(let outcome, let id) = effect else {
-            endSequence()
-            if routing.withLock({ $0.visible }) { onAction(.toggleLauncher, time) }
-            return
-        }
+    private func performBinding(_ outcome: Routing.Engine.Outcome, change: Routing.Transition?, at time: ContinuousClock.Instant) {
         switch outcome {
         case .passThrough: break
         case .pending(let prefix, let title, let hints):
@@ -299,35 +345,36 @@ final class KeyRouter {
         case .cancelled: endSequence()
         case .fire(let action):
             endSequence()
-            if let id, !routing.withLock({ $0.generation == id && $0.buffer.isCapturing }) { return }
-            onAction(action, time)
-            if let id {
-                // A quicklink without a query opens the browser directly.
-                if case .quicklink = action {
-                    Self.repost(routing.withLock { $0.generation == id && !$0.visible ? $0.interrupt() : .wait })
+            let previous = transition
+            defer { transition = previous }
+            switch change {
+            case .close(let id):
+                transition = id
+                if launcherVisible() { onAction(.toggleLauncher, time) }
+            case .open(let id):
+                guard routing.withLock({ $0.generation == id && $0.capturing }) else { return }
+                transition = id
+                onAction(action, time)
+                if case .quicklink = action, !launcherVisible() {
+                    emit(routing.withLock { $0.generation == id ? $0.interrupt(inCallback: false) : .none })
+                } else {
+                    finishSummon(id)
                 }
-                finishSummon(id)
+            case nil: onAction(action, time)
             }
         }
     }
 
     private func finishSummon(_ id: UInt64) {
         let ready = launcherReady()
-        let plan: TapRouting.Buffer.Plan? = routing.withLock {
-            guard $0.generation == id, $0.buffer.isCapturing else { return nil }
-            return $0.plan(ready: ready)
+        let (effect, waiting) = routing.withLock { state in
+            (state.plan(id, ready: ready, now: .now), state.generation == id && state.capturing)
         }
-        guard let plan else { return }
-        switch plan {
-        case .wait:
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(10)) { [weak self] in self?.finishSummon(id) }
-        case .deliverAndFinish(let entries):
-            // Still in the same main queue item as show. Later live keys
-            // can only run after this batch, including a held key's repeats.
-            for entry in entries {
-                if forwardToLauncher?(entry.payload.event) != true { break }
+        emit(effect)
+        if waiting {
+            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(10)) { [weak self] in
+                onKeyboardRunLoop { [weak self] in self?.finishSummon(id) }
             }
-        case .repostAndFinish: Self.repost(plan)
         }
     }
 

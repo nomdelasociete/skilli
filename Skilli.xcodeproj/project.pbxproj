@@ -10,12 +10,12 @@
 		002E7AF10ACC42E5541F6D56 /* MeetingWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12DC7142B23BEFA22F3FC736 /* MeetingWatch.swift */; };
 		0123F70D95712AC71E3B7035 /* MacReadings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D3A3122BC78B7037C6BA4AD /* MacReadings.swift */; };
 		01B6A2146622400D384B37A1 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB6B86EAC75137B31D827E48 /* AppDelegate.swift */; };
+		01CA68C109FB163CA4ADDEB7 /* TapRouting.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4B836B455D4F92BE52F546B /* TapRouting.swift */; };
 		025B7FDFEC88ABACA6A3BD9C /* ContactSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C94220F3C2BB1277F396866 /* ContactSearch.swift */; };
 		029B04FDB1708CBC6725F040 /* KeyOwners.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83302F567140F731B2545E4C /* KeyOwners.swift */; };
 		035E0E5E0BA6010A944C7BFC /* LayoutAudit.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF5813B7BAF079972F8FF519 /* LayoutAudit.swift */; };
 		03BA8E30516F94CD3738CF89 /* BackupCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40FDDE5B057817139A8ECCE /* BackupCenter.swift */; };
 		055E5A011D870F08C8589245 /* RecorderIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = DE40B86CBBB0FCA685A080D9 /* RecorderIcon.icns */; };
-		062E2EF94481B7DD381677A8 /* TapRouting.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B13FC920DD183C69AF7628 /* TapRouting.swift */; };
 		06E4DD22B30B15B6D45835BF /* WindowManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B027C956EBA7D0BC36224F02 /* WindowManager.swift */; };
 		079F72F739507947C167C6BA /* RecorderPictures.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEC0859C6CF39E1EC9EEB7C9 /* RecorderPictures.swift */; };
 		08177AC4717CCE9E608B6A1B /* GitHubWorkflowRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = 609DFCBCCACE44ECE73C7594 /* GitHubWorkflowRun.swift */; };
@@ -745,7 +745,6 @@
 		9F7B26FC74873B1F6C43EBC2 /* RecorderIndicator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecorderIndicator.swift; sourceTree = "<group>"; };
 		9FB92BDDD7C9AE6729A32B17 /* WindowsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowsPane.swift; sourceTree = "<group>"; };
 		A03FCCCF37A8AD8117EFD3C6 /* LinkRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkRunner.swift; sourceTree = "<group>"; };
-		A1B13FC920DD183C69AF7628 /* TapRouting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TapRouting.swift; sourceTree = "<group>"; };
 		A2C705923EE4CFF8A97B7BCC /* MCPServerImporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPServerImporter.swift; sourceTree = "<group>"; };
 		A40FDDE5B057817139A8ECCE /* BackupCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupCenter.swift; sourceTree = "<group>"; };
 		A416B054A466AB78AADAF606 /* Quicklink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Quicklink.swift; sourceTree = "<group>"; };
@@ -845,6 +844,7 @@
 		E2EC77A723BFC0D74871EF2B /* MCPBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPBridge.swift; sourceTree = "<group>"; };
 		E34B51AAB9C1C5EA206ED217 /* ReminderDate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReminderDate.swift; sourceTree = "<group>"; };
 		E3C07BACC5E5AC60BA67B55B /* RelayCredentialVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelayCredentialVault.swift; sourceTree = "<group>"; };
+		E4B836B455D4F92BE52F546B /* TapRouting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TapRouting.swift; sourceTree = "<group>"; };
 		E4EB9C667EA61C311D91175E /* RaycastImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RaycastImport.swift; sourceTree = "<group>"; };
 		E51EFDA3549B9F2DB4D2CDF7 /* PromptLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PromptLibrary.swift; sourceTree = "<group>"; };
 		E5503C6237C9DD3E2805FAEC /* ShortcutStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutStore.swift; sourceTree = "<group>"; };
@@ -1061,6 +1061,7 @@
 				2E3EC876B696A7F4B95E5F18 /* SyntaxHighlight.swift */,
 				916CDD21647F22C4D1C18D23 /* SystemCommand.swift */,
 				711A8BEB4020ABBCF16DB085 /* SystemSettingsPane.swift */,
+				E4B836B455D4F92BE52F546B /* TapRouting.swift */,
 				8B3FCF19ED92966C1F980365 /* TextDiff.swift */,
 				F98CC687E1FFD670804157AD /* TextTransform.swift */,
 				AD8E671B2DEB93017D44CB7F /* TimerRequest.swift */,
@@ -1133,7 +1134,6 @@
 				133FC9BC883F7262C3BBED4E /* KeyRouter.swift */,
 				61F9AA21BFCC203CAA92537A /* SecureInputHotKeys.swift */,
 				5AE4B232E47286DC23172B2A /* SyntheticKeys.swift */,
-				A1B13FC920DD183C69AF7628 /* TapRouting.swift */,
 			);
 			path = Input;
 			sourceTree = "<group>";
@@ -1877,6 +1877,7 @@
 				F54FAE16A499E95D947C6D90 /* SyntaxHighlight.swift in Sources */,
 				D7B8BED54E881B7183D10A9A /* SystemCommand.swift in Sources */,
 				68533300BF5CF5A7EB8DAC5C /* SystemSettingsPane.swift in Sources */,
+				01CA68C109FB163CA4ADDEB7 /* TapRouting.swift in Sources */,
 				16543AA94D4A56299BB9711D /* TextDiff.swift in Sources */,
 				3B15B4791D4AEC5FB2D4C006 /* TextTransform.swift in Sources */,
 				F2586AF9D88D5FA123CCEF1C /* TimerRequest.swift in Sources */,
@@ -2107,7 +2108,6 @@
 				5D06FD9C1F27287F39E7EB50 /* SyntheticKeys.swift in Sources */,
 				09E7FA668510C1A71AA9AC42 /* SystemCommands.swift in Sources */,
 				9D7502FBEE5CDEF91A83D5A5 /* SystemSettingsPanes.swift in Sources */,
-				062E2EF94481B7DD381677A8 /* TapRouting.swift in Sources */,
 				A246A96870E4A98EC51E2A1E /* TargetHighlight.swift in Sources */,
 				913CB7C42FB2B8D92D9A6727 /* TestForm.swift in Sources */,
 				90D5BAEEB1E1C7B155C87928 /* TextEngine.swift in Sources */,

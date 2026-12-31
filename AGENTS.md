@@ -366,7 +366,7 @@ SkilliCore (framework + SwiftPM library, no AppKit)
 
 | Path | Role |
 |------|------|
-| `Sources/Skilli/Input/KeyRouter.swift` | Main-queue effects; `TapRouting.swift` decides swallow/pass under lock |
+| `Sources/Skilli/Input/KeyRouter.swift` | Main run loop effects; `SkilliCore/TapRouting.swift` decides swallow/pass under lock |
 | `Sources/Skilli/Input/EventTap.swift` | Tap lifecycle, re-enable on timeout, synthetic-event bypass |
 | `Sources/Skilli/Input/HyperKeyRemapper.swift` | Coexistence with other Hyper tools |
 | `Sources/Skilli/Input/KeyBindings.swift` | `KeyBindings` (the command macOS's key bindings give a key), `LineEditor` (a line skil.li draws, edited as a text field) |
@@ -440,8 +440,11 @@ per-show work.
 - Icons are downscaled into small bitmaps and cached; never keep the full
   `NSWorkspace` icon (it holds large representations).
 - Heavy work (scans, network, AI) runs off the main thread. The event tap
-  callback decides under the routing lock and dispatches UI work to the
-  main queue in order. Never wait for main or call AppKit under the lock.
+  callback decides under the routing lock and queues UI work in the common
+  modes of the main run loop, including modal panels. Never wait for main or
+  call AppKit under the lock. A UI decision has 250 ms to claim a key. On
+  timeout replay unclaimed keys in order, holding later keys until the tap
+  sees the replay marker or its safety timer fires.
   Before opening the launcher (`SkilliAction.mayOpenLauncher`), reserve
   typing in `SummonKeyBuffer` until the editor is ready. A second summon
   cancels it. A timeout, outside click or disabled tap returns it to macOS.
@@ -477,7 +480,7 @@ per-show work.
   90 → 420–550 µs a key on the mini).
 - Rows are filled in place (`showRows`); `reloadData` on a keystroke threw
   every row view away and built them again (most of a key's time).
-- A key typed in the card is handled on the main queue. It only updates
+- A key typed in the card is handled on the main thread. It only updates
   the answer line (`AIPopover.ask` fast path), never lays the card out again.
   Its caret keys too (`LineEditor`, measured on the mini in Release: median
   0.6 ms a key, p95 0.7 ms, bound 2 ms).

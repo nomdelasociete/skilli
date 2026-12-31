@@ -14613,7 +14613,7 @@ final class SelfTest {
     private func keyTapFollowsAccessibility() {
         let name = "Key tap follows Accessibility: read from WindowServer; a tap stopped is gone and is made again"
         let permitted = EventTap.isPermitted()
-        let tap = EventTap { _, _ in .pass }
+        let tap = EventTap { _, _, _ in .pass }
         let started = tap.start()
         let running = tap.isRunning && tap.isInstalled
         tap.stop()
