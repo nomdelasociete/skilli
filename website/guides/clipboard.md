@@ -75,6 +75,21 @@ expand in password fields.
 of the snippet as it would type now. ↩ types it, ⌘↩ copies it, and **⇥**
 finds one by what you need ("my iban").
 
+**Coming from another app?** Type `import` in the launcher, or open
+Settings → Backup → **Import from Raycast or Alfred…**, and choose the
+file:
+
+- **Raycast**: Export Settings & Data (`.rayconfig`; snippets, quicklinks
+  and clipboard history), or Export Snippets and Export Quicklinks.
+- **Alfred**: a snippet collection you exported (`.alfredsnippets`).
+- **macOS**: select your rows in System Settings → Keyboard → Text
+  Replacements and drag them to the desktop. macOS still expands its own
+  after that: remove them there, or both answer.
+- **Espanso** (`.yml`) or a table (`.csv`: keyword, text).
+
+You see what comes in, and what stays out and why, before anything is
+written. Nothing you have is replaced, and ⌘Z takes the import back.
+
 ![Search Snippets: four snippets beside a preview of the selected one](images/snippets.png)
 
 ## Emoji and symbols

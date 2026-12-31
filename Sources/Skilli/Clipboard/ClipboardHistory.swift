@@ -1,5 +1,4 @@
 import AppKit
-import CryptoKit
 import Observation
 import QuickLookThumbnailing
 import SkilliCore
@@ -347,6 +346,16 @@ final class ClipboardHistory {
     func restore(_ forgotten: ClipboardStore.Forgotten) throws {
         guard let store else { return }
         try store.restore(forgotten)
+        revision += 1
+    }
+
+    /// An import wrote copies, or took back those with these ids
+    /// (`ImportWriter`): their previews go, and Settings recounts.
+    func importChanged(gone: [Int64] = []) {
+        for id in gone {
+            links?.forget(id)
+            ClipboardDragExports.remove(id)
+        }
         revision += 1
     }
 
@@ -846,10 +855,7 @@ final class ClipboardHistory {
 
     /// Same content, same hash, whoever copied it (the self-test too).
     nonisolated static func hash(_ kind: String, _ data: Data) -> String {
-        var hasher = SHA256()
-        hasher.update(data: Data(kind.utf8))
-        hasher.update(data: data)
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        ImportPlan.hash(kind, data)
     }
 
     // MARK: - Tags

@@ -32,6 +32,8 @@ final class LinkRunner {
     var runEntry: (CatalogEntry) -> Void = { _ in }
     /// Opens a quicklink's address (Reuse an open tab applies).
     var openAddress: (URL) -> Void = { _ in }
+    /// A quicklink's page was opened (`ImportCenter.used`).
+    var onQuicklinkUsed: (UUID) -> Void = { _ in }
     /// The text selected in the app in front: a quicklink's query when the
     /// link gives none.
     var selectedText: () async -> String? = { nil }
@@ -421,7 +423,10 @@ final class LinkRunner {
             return
         }
         log.append("opened quicklink \(quicklink.name)")
-        if !dryRun { openAddress(address) }
+        if !dryRun {
+            onQuicklinkUsed(quicklink.id)
+            openAddress(address)
+        }
     }
 
     /// A skillie runs the user's code: asked first (once: one that asks by

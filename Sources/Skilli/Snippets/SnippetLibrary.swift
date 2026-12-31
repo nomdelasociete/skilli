@@ -22,9 +22,12 @@ final class SnippetLibrary: @unchecked Sendable {
             .appendingPathComponent("skil.li/snippets", isDirectory: true)
     }
 
+    private let files: Files
+
     /// `nil` keeps nothing on disk (benchmark).
-    init(folder: URL?) {
+    init(folder: URL?, files: Files = Files()) {
         self.folder = folder
+        self.files = files
         guard let folder, !FileManager.default.fileExists(atPath: folder.path) else { return }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for example in Self.examples { write(example) }
@@ -81,73 +84,135 @@ final class SnippetLibrary: @unchecked Sendable {
         return snippet
     }
 
-    /// Raycast's snippets export: each one a snippet here; a keyword
-    /// already used is left off its import. Nil when the file is not one.
-    func importRaycast(_ data: Data) -> (imported: Int, keywordsLeftOff: Int, unknown: [String])? {
-        guard let items = RaycastImport.snippets(data) else { return nil }
-        var keywords = Set(all.map(\.keyword).filter { !$0.isEmpty })
-        var leftOff = 0
-        var unknown: [String] = []
-        for item in items {
-            var keyword = item.keyword
-            if !keyword.isEmpty, !keywords.insert(keyword).inserted {
-                keyword = ""
-                leftOff += 1
+    /// The files an import writes and takes back: the tests make them fail.
+    struct Files: Sendable {
+        /// A file that was not there, whole or not at all.
+        var create: @Sendable (Data, URL) throws -> Void = Files.create
+        var read: @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }
+        var remove: @Sendable (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) }
+
+        /// Written under another name (never read: not a `.md`), then given
+        /// its own, unless a file has it.
+        private static func create(_ data: Data, at url: URL) throws {
+            let draft = url.deletingLastPathComponent().appendingPathComponent(".import-\(UUID().uuidString)")
+            do {
+                try data.write(to: draft)
+                guard renamex_np(draft.path, url.path, UInt32(RENAME_EXCL)) == 0 else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+            } catch {
+                if (try? FileManager.default.removeItem(at: draft)) == nil, FileManager.default.fileExists(atPath: draft.path) {
+                    Log.actions.error("Snippets: a draft of an import could not be removed")
+                }
+                throw error
             }
-            _ = save(Snippet(id: "", name: item.name, keyword: keyword, text: item.text))
-            unknown += item.unknown.filter { !unknown.contains($0) }
         }
-        Log.trace("Snippets: \(items.count) imported from Raycast")
-        return (items.count, leftOff, unknown)
     }
 
-    /// "my iban", "adresse bureau": the decision model picks among the
-    /// snippets, each told by its name, keyword and first 80 characters as
-    /// written (`SnippetMeaning`); more than one question holds are first
-    /// narrowed to the kinds the request names (`MeaningNarrowing`), then
-    /// asked in parts (`MeaningRounds`). Only on ⇥ in Search Snippets
-    /// (Settings → Snippets); nil when no key answered. `maybe`: none
-    /// picked, the snippet "none" narrowly won over (`SnippetMeaning.maybe`).
-    func searchByMeaning(_ request: String, keys: [DecisionProvider: String]) async -> (snippets: [Snippet], maybe: Snippet?, label: String)? {
-        let candidates = MeaningNarrowing(request).narrowed(all, date: { _ in nil }) { snippet, kind in
-            MeaningNarrowing.holds(kind, copy: .text, text: snippet.text)
-        }
-        guard !candidates.isEmpty else { return ([], nil, "") }
-        for provider in [DecisionProvider.typeSafe, .openAI] {
-            guard let key = keys[provider] else { continue }
-            let start = ContinuousClock.now
-            do {
-                let outcome = try await MeaningRounds.decide(candidates.indices.map(SnippetMeaning.value)) { values in
-                    let question = DecisionQuestion(
-                        name: "snippet", instructions: SnippetMeaning.instructions,
-                        options: values.compactMap { value in
-                            Int(value.dropFirst()).map { .init(value: value, description: SnippetMeaning.describe(candidates[$0])) }
-                        } + [.init(value: "none", description: "No snippet fits what the user needs")]
-                    )
-                    let answers = try await DecisionClient.decide([question], input: SnippetMeaning.input(request), provider: provider, key: key)
-                    return answers[question.name].map { MeaningRounds.Answer(choice: $0.choice, probabilities: $0.probabilities) }
-                }
-                guard let answer = outcome?.answer else { continue }
-                let picked = SnippetMeaning.picked(answer.probabilities, choice: answer.choice, count: candidates.count).map { candidates[$0] }
-                let maybe = SnippetMeaning.maybe(answer.probabilities, choice: answer.choice, count: candidates.count).map { candidates[$0] }
-                let elapsed = ContinuousClock.now - start
-                let name = provider == .typeSafe ? "Jev" : "Decisions"
-                // The request, the names picked and the likeliest answers;
-                // never a snippet's text.
-                let likeliest = answer.probabilities.sorted { $0.value > $1.value }.prefix(3).map { entry in
-                    let shown = entry.key.first == "s" ? Int(entry.key.dropFirst()).flatMap { candidates.indices.contains($0) ? candidates[$0].name : nil } : nil
-                    return "\(shown ?? entry.key) \(Int((entry.value * 100).rounded())) %"
-                }
-                Log.trace("Snippets by meaning “\(request)”: \(candidates.count) snippets"
-                          + (outcome.map { $0.questions > 1 ? ", \($0.questions) questions" : "" } ?? "")
-                          + ", \(name) picked \(picked.prefix(3).map(\.name))"
-                          + (maybe.map { ", maybe \($0.name)" } ?? "") + " \(likeliest) in \(elapsed.compact)")
-                return (picked, maybe, "\(name) · \(String(format: "%.2f s", elapsed.milliseconds / 1_000))")
-            } catch {
-                Log.actions.error("Snippets by meaning with \(provider.rawValue, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+    /// An `add` that stopped, and could not take back all it had written.
+    struct Unfinished: Error {
+        let cause: any Error
+        let left: [Snippet]
+        /// Why they are still there.
+        let problem: any Error
+    }
+
+    /// Snippets another app's file brings (`ImportWriter`), each in a file
+    /// of its own, all of them or none: one that cannot be written takes
+    /// back those before it (`Unfinished` when that fails too). No file is
+    /// written over, and a keyword used here meanwhile keeps its snippet:
+    /// the new one is left out. Returns them as written, their ids given.
+    /// Off the main thread.
+    func add(_ new: [Snippet]) throws -> [Snippet] {
+        let now = all
+        var keywords = Set(now.map(\.keyword).filter { !$0.isEmpty })
+        var taken = Set(now.map { $0.id.lowercased() })
+        if let folder {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            // A file there that is not read (another encoding) keeps its name.
+            for file in try FileManager.default.contentsOfDirectory(atPath: folder.path) {
+                taken.insert((file as NSString).deletingPathExtension.lowercased())
             }
         }
-        return nil
+        defer { invalidate() }
+        var added: [Snippet] = []
+        // Where each name's numbers are: thousands may share one.
+        var numbers: [String: Int] = [:]
+        do {
+            for var snippet in new where snippet.keyword.isEmpty || keywords.insert(snippet.keyword).inserted {
+                let base = Snippet.fileID(for: snippet.name)
+                var id = base
+                var number = numbers[base] ?? 2
+                while !taken.insert(id.lowercased()).inserted {
+                    id = "\(base)-\(number)"
+                    number += 1
+                }
+                numbers[base] = number
+                snippet.id = id
+                if let folder {
+                    try files.create(Data(snippet.file.utf8), folder.appendingPathComponent("\(id).md"))
+                } else {
+                    write(snippet)
+                }
+                added.append(snippet)
+            }
+        } catch {
+            let back = takeBack(added)
+            if let problem = back.problem { throw Unfinished(cause: error, left: back.left, problem: problem) }
+            throw error
+        }
+        return added
+    }
+
+    /// What `takeBack` did: the ones gone, how many stay because they are
+    /// the user's now, and the ones it could not remove, with the first
+    /// reason why.
+    struct TakenBack {
+        var gone: [Snippet] = []
+        var kept = 0
+        var left: [Snippet] = []
+        var problem: (any Error)?
+    }
+
+    /// Those `add` wrote gone again (⌘Z on an import), but for the ones
+    /// changed since and those `inUse` names. One that cannot be read or
+    /// removed is said, never taken for gone; the others go. Off the main
+    /// thread.
+    func takeBack(_ added: [Snippet], inUse: Set<String> = []) -> TakenBack {
+        var result = TakenBack()
+        // One read of the folder tells the ones already gone.
+        let here = folder == nil ? Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) : [:]
+        for snippet in added {
+            do {
+                if let folder {
+                    let url = folder.appendingPathComponent("\(snippet.id).md")
+                    let file: Data
+                    do {
+                        file = try files.read(url)
+                    } catch CocoaError.fileReadNoSuchFile {
+                        continue
+                    }
+                    guard file == Data(snippet.file.utf8), !inUse.contains(snippet.id) else {
+                        result.kept += 1
+                        continue
+                    }
+                    try files.remove(url)
+                } else {
+                    guard let now = here[snippet.id] else { continue }
+                    guard now == snippet, !inUse.contains(snippet.id) else {
+                        result.kept += 1
+                        continue
+                    }
+                    delete(snippet.id)
+                }
+                result.gone.append(snippet)
+            } catch {
+                result.left.append(snippet)
+                result.problem = result.problem ?? error
+            }
+        }
+        invalidate()
+        return result
     }
 
     /// What a delete took: the snippet and its file as written, for ⌘Z.

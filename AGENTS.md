@@ -84,7 +84,10 @@ xcodebuild -project Skilli.xcodeproj -scheme Skilli -destination 'platform=macOS
   end-to-end checks.
 - `project.yml` is the source of truth for `Skilli.xcodeproj`; regenerate after
   editing it, and commit both.
-- `Package.swift` only covers `SkilliCore` + tests so `swift test` stays fast.
+- `Package.swift` only covers `SkilliCore`, the few app stores that need
+  nothing else of the app (`Sources/SkilliStores`: links to their files in
+  `Sources/Skilli`, for tests that make a write fail) + tests, so `swift
+  test` stays fast. Keep app-only types out of these files.
 - `benchmark` needs no permissions: no event tap, no key remapping. Run it
   before and after any change to the launcher, search, or startup path, and
   report the numbers. It also writes `dist/launcher-light.png`,
@@ -3793,19 +3796,29 @@ re-investigating.
   `selftest calc` decides as a dry run (Calculator listed, "unused" 2 h,
   then not listed: left alone; the test form with unsaved work: `Skilli
   testform <state> edited`; off by default and the old settings off again).
-- Raycast imports (`RaycastImport` in SkilliCore): **no button in the
-  app since 2026-10-15** (not tried for real yet; bring them back
-  only when the maintainer asks). The code stays, covered by `selftest imports`.
-  Snippets: reads the JSON Raycast's Export Snippets saves
-  (`[{name, text, keyword}]`): each one a snippet file; a keyword already
-  used is left off; placeholders skil.li does not fill yet ({uuid},
-  {date format=…}, {argument…}) are kept as typed and named. Quicklinks:
-  reads Export Quicklinks'
-  JSON (`[{name, link}]`): Raycast's one argument ({Query}, {argument
-  name=…}) becomes {query}; a link already here (same address), with
-  another placeholder ({clipboard}…) or not http(s) is left out, by name;
-  imported ones have no keyword (Raycast has none). Script Commands:
-  `ScriptLibrary.importRaycast` (above). `selftest imports` (no keys).
+- Import from Raycast or Alfred… (`ImportCenter`, docs/import.md): Settings
+  → Backup and the launcher's command, asked for on 2026-12-31 (the
+  Raycast imports had no button since 2026-10-15). `ImportFile` tells the
+  format by the bytes and reads it in memory (`RaycastArchive`,
+  `AlfredCollection`, `EspansoMatches`, `SnippetTable`; `ImportUnpack`
+  and `ImportZip` never run a tool nor write on disk; `ImportScrypt`,
+  since CryptoKit has none): 8 MB, 16 MB unpacked, 10,000 entries.
+  `ImportPlan` decides against what the user has, nothing replaced; what
+  stays out has a `Reason` with its line. `ImportWriter` writes the three
+  stores (`SnippetLibrary.add`, `QuicklinkStore.add`,
+  `ClipboardStore.add(imported:)`, each all or nothing) and takes them
+  back: what fails is thrown with what is left, which stays the last
+  import to undo again. Undo keeps what was changed, used
+  (`SnippetExpander.onUse`, `onQuicklinkUsed`) or given a shortcut, an
+  alias or a pin; an imported copy is known by `items.import_batch`, never
+  by its row id, which SQLite gives again. An imported picture's tags are
+  "" so Jev never sees it by itself, and pictures are read only in
+  Raycast's own folder, no link followed (`ImportPicture`: no prompt in
+  skil.li's name). The welcome's last step opens the same importer.
+  `RaycastImport` keeps the placeholders' rules: Raycast's one argument
+  ({Query}, {argument name=…}) becomes {query}. Script Commands:
+  `ScriptLibrary.importRaycast` (above), no button. `selftest imports`
+  (no keys).
 - Homebrew (`Homebrew`, `BrewPackage` and `BrewSearch` in SkilliCore):
   the Homebrew command or "brew " (yellow chip). Names from Homebrew's
   own lists (`~/Library/Caches/Homebrew/api/formula_names.txt`,
@@ -3863,7 +3876,7 @@ re-investigating.
   icon, packageName, description, argument1–3 text / password / dropdown
   with optional and percentEncoded, needsConfirmation, refreshTime,
   currentDirectoryPath; and skil.li's own showsRunning). Raycast's own scripts are never read in place:
-  `importRaycast` (no button for now, see Raycast imports) copies them in with `@raycast.`
+  `importRaycast` (no button for now) copies them in with `@raycast.`
   renamed `@skilli.` in the header comments only, executable; a name taken
   becomes "name-2". Agents write new ones with `create_skillie` (title,
   description, language bash / zsh / python / node / swift / ruby, code,

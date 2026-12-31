@@ -191,6 +191,11 @@ struct WelcomeView: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
             }
+            if model.step == .ready {
+                Button("Import from Raycast or Alfred…", action: model.completeAndImport)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+            }
             Button(action: model.next) {
                 HStack(spacing: 8) {
                     Text(primaryTitle)

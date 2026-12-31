@@ -69,6 +69,9 @@ public struct LauncherCommand: Sendable {
         case resetLauncherPosition
         /// A backup now, to the folder chosen in Settings → Backup.
         case backUpNow
+        /// Snippets, quicklinks and copies from another app's file
+        /// (docs/import.md): Settings → Backup, its file asked for.
+        case importFromApps
         /// skil.li's own updater checks now (the menu bar's Check for
         /// Updates…); a build made from source has none and says so.
         case checkForUpdates
@@ -285,6 +288,14 @@ public struct LauncherCommand: Sendable {
             title: "Back Up skil.li Now",
             symbol: "clock.arrow.circlepath",
             keywords: ["backup", "back up", "export settings", "sauvegarde", "sauvegarder", "exporter les réglages", "copie de sécurité"]
+        ),
+        LauncherCommand(
+            id: .importFromApps,
+            title: "Import from Raycast or Alfred…",
+            symbol: "square.and.arrow.down.on.square",
+            keywords: ["migrate", "migration", "switch from raycast", "rayconfig", "alfredsnippets", "import snippets", "import quicklinks",
+                       "import clipboard history", "text replacements", "espanso", "csv", "importer", "importer des snippets",
+                       "remplacements de texte", "venir de raycast"]
         ),
         LauncherCommand(
             id: .checkForUpdates,

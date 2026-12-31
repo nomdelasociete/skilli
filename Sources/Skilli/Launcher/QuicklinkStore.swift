@@ -37,18 +37,45 @@ final class QuicklinkStore {
         write()
     }
 
-    /// Raycast's quicklinks export: each one a quicklink here, without a
-    /// keyword (Raycast has none); one already here (same address) or one
-    /// skil.li cannot fill is left out. Nil when the file is not one.
-    func importRaycast(_ data: Data) -> (imported: Int, skipped: [String])? {
-        guard let (items, skipped) = RaycastImport.quicklinks(data) else { return nil }
-        var imported = 0
-        for item in items where !links.contains(where: { $0.url == item.url }) {
-            links.append(Quicklink(name: item.name, keyword: "", url: item.url))
-            imported += 1
+    /// Quicklinks another app's file brings (`ImportCenter`), after the
+    /// user's own, all of them or none; one whose address came here
+    /// meanwhile is left out. Returns those added.
+    func add(_ new: [Quicklink]) throws -> [Quicklink] {
+        let before = links
+        var addresses = Set(links.map(\.url))
+        let added = new.filter { addresses.insert($0.url).inserted }
+        guard !added.isEmpty else { return [] }
+        links += added
+        do {
+            try writeOrThrow()
+        } catch {
+            links = before
+            throw error
         }
-        write()
-        return (imported, skipped)
+        return added
+    }
+
+    /// Those `add` brought gone again (⌘Z on an import), but for the ones
+    /// changed since and those `inUse` names: all of these or, when the
+    /// file cannot be written, none. Returns how many stay.
+    func takeBack(_ added: [Quicklink], inUse: Set<UUID> = []) throws -> (gone: Int, kept: Int) {
+        let before = links
+        let here = Dictionary(links.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var gone = Set<UUID>()
+        var kept = 0
+        for link in added {
+            guard let now = here[link.id] else { continue }
+            if now == link, !inUse.contains(link.id) { gone.insert(link.id) } else { kept += 1 }
+        }
+        guard !gone.isEmpty else { return (0, kept) }
+        links.removeAll { gone.contains($0.id) }
+        do {
+            try writeOrThrow()
+        } catch {
+            links = before
+            throw error
+        }
+        return (gone.count, kept)
     }
 
     func resetToDefaults() {
@@ -57,10 +84,14 @@ final class QuicklinkStore {
     }
 
     private func write() {
+        try? writeOrThrow()
+    }
+
+    private func writeOrThrow() throws {
         guard let fileURL else { return }
-        try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try? encoder.encode(links).write(to: fileURL, options: .atomic)
+        try encoder.encode(links).write(to: fileURL, options: .atomic)
     }
 }

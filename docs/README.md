@@ -37,6 +37,7 @@ choices, the measures. Each one starts with its status and date.
 | [clipboard-rows-and-search.md](clipboard-rows-and-search.md) | Clipboard History: rows say when, the header the day; search inside words, by a link's piece, by app |
 | [clipboard-pins-filter-actions.md](clipboard-pins-filter-actions.md) | Clipboard History: pins, what a copy can do (open, show, mail), one kind at a time |
 | [clipboard-review.md](clipboard-review.md) | Clipboard History against the other apps: what is behind, what was fixed since |
+| [import.md](import.md) | Snippets, quicklinks and copies from Raycast, Alfred, macOS, Espanso or a table |
 | [skillie-files.md](skillie-files.md) | `.skilli` files: double-click to add |
 | [adding-a-shortcut.md](adding-a-shortcut.md) | Giving anything a shortcut |
 | [meeting-recorder.md](meeting-recorder.md) | The meeting recorder |

@@ -6,7 +6,8 @@ import SwiftUI
 /// back up at once from the launcher (its alias as a keycap, when it has
 /// one); where backups go, how often, how many stay, and Back Up Now; what
 /// leaves the Mac (nothing from skil.li: a folder that syncs says who
-/// syncs it); last, the long list: the backups made, each to put back.
+/// syncs it); what another app's export brings (`ImportCenter`); last, the
+/// long list: the backups made, each to put back.
 struct BackupPane: View {
     @Bindable var preferences: Preferences
     let backup: BackupCenter
@@ -65,6 +66,10 @@ struct BackupPane: View {
                 Section {
                     LeavesMacRow(line: line, open: open)
                 }
+            }
+
+            if let importer = context.importer {
+                ImportSection(importer: importer)
             }
 
             if !items.isEmpty {
