@@ -442,8 +442,9 @@ per-show work.
 - Heavy work (scans, network, AI) runs off the main thread. The event tap
   callback decides under the routing lock and queues UI work in the common
   modes of the main run loop, including modal panels. Never wait for main or
-  call AppKit under the lock. A UI decision has 250 ms to claim a key. On
-  timeout replay unclaimed keys in order, holding later keys until the tap
+  call AppKit under the lock. The launcher has one second to claim a key
+  during a slow draw. Other UI decisions have 250 ms. On timeout replay
+  unclaimed keys in order, holding later keys until the tap
   sees the replay marker or its safety timer fires.
   Before opening the launcher (`SkilliAction.mayOpenLauncher`), reserve
   typing in `SummonKeyBuffer` until the editor is ready. A second summon

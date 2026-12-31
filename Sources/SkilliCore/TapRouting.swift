@@ -4,7 +4,7 @@ public enum TapCard: Sendable { case hidden, note, undo, interactive }
 /// effects outside the lock. A payload is a copied event in the app, an
 /// opaque token in tests. No key layout or UI lookup happens here.
 public struct TapRouting<Action: Hashable & Sendable, Payload: Sendable>: Sendable {
-    public typealias Buffer = SummonKeyBuffer<Payload>
+    public typealias Buffer = SummonKeyBuffer<Stroke>
     public typealias Engine = BindingEngine<Action>
     public typealias Instant = ContinuousClock.Instant
 
@@ -23,9 +23,10 @@ public struct TapRouting<Action: Hashable & Sendable, Payload: Sendable>: Sendab
             self.modifiers = modifiers
         }
 
-        fileprivate init(_ entry: Buffer.Entry) {
-            self.init(entry.payload, at: entry.time, code: entry.code, input: entry.input)
-        }
+        // The physical trigger may have been released by the time the
+        // editor declines this event. Only unrouted followers have no snapshot.
+        fileprivate var replayHyper: Bool?
+        fileprivate var output: Output { .key(payload, hyper: replayHyper ?? false) }
     }
 
     public enum Request: Sendable {
@@ -34,7 +35,7 @@ public struct TapRouting<Action: Hashable & Sendable, Payload: Sendable>: Sendab
         case record(hyper: Bool)
         case launcher
     }
-    public struct Ticket: Sendable, Equatable {
+    public struct Ticket: Sendable, Hashable {
         public let installation: UInt64
         public let serial: UInt32
         public let deadline: Instant
@@ -99,6 +100,17 @@ public struct TapRouting<Action: Hashable & Sendable, Payload: Sendable>: Sendab
         var claimed = false
     }
     private var head: Head?
+
+    // Main can enter a nested modal loop while handling a claim. Let the
+    // FIFO advance on interrupt, but retain the press until its handler
+    // returns. More than one handler may be suspended this way.
+    private struct InterruptedClaim: Sendable {
+        let key: Stroke
+        var ownsRelease: Bool
+        var release: Output?
+    }
+    private var interruptedClaims: [Ticket: InterruptedClaim] = [:]
+    private var lateReplays: [Output] = []
     private var followers: ArraySlice<Stroke> = []
     private var reserved = 0  // leading followers already bound for the editor
     private var interrupted = false
@@ -156,22 +168,24 @@ public struct TapRouting<Action: Hashable & Sendable, Payload: Sendable>: Sendab
         case .repostAndFinish(let entries):
             opening = nil
             intendedVisible = visible
-            return post(entries.map { .key($0.payload, hyper: false) }, inCallback: inCallback)
+            return post(entries.map { $0.payload.output }, inCallback: inCallback)
         case .deliverAndFinish(let entries):
             opening = nil
             guard let first = entries.first else { return .none }
             // The ring precedes any new keys. Even a Return which closes
             // the launcher leaves the rest in the same recoverable FIFO.
-            let rest = entries.dropFirst().map(Stroke.init)
+            let rest = entries.dropFirst().map(\.payload)
             followers.insert(contentsOf: rest, at: followers.startIndex)
             reserved += rest.count
-            return ask(.launcher, Stroke(first), now: now)
+            return ask(.launcher, first.payload, now: now)
         }
     }
 
     private mutating func ask(_ request: Request, _ key: Stroke, now: Instant) -> Effect {
         serial &+= 1
-        let ticket = Ticket(installation: installation, serial: serial, deadline: now + .milliseconds(250))
+        // The first glass frame can take longer than a normal UI decision.
+        let timeout: Duration = if case .launcher = request { .seconds(1) } else { .milliseconds(250) }
+        let ticket = Ticket(installation: installation, serial: serial, deadline: now + timeout)
         head = Head(ticket: ticket, work: Claim(request: request, key: key))
         return .consult(ticket)
     }
@@ -200,8 +214,20 @@ public struct TapRouting<Action: Hashable & Sendable, Payload: Sendable>: Sendab
     }
 
     public mutating func complete(_ ticket: Ticket, took: Bool, now: Instant) -> [Effect] {
-        guard ticket.installation == installation, let current = head,
-              current.ticket == ticket, current.claimed else { return [] }
+        guard ticket.installation == installation else { return [] }
+        if let prior = interruptedClaims.removeValue(forKey: ticket) {
+            guard !took else { return [] }
+            if prior.ownsRelease {
+                launcherKeys.remove(prior.key.code)
+                swallowed.remove(prior.key.code)
+            }
+            lateReplays.append(prior.key.output)
+            if let release = prior.release { lateReplays.append(release) }
+            // Never replace an in-flight marker or disturb a newer claim.
+            guard replaying == nil, head == nil else { return [] }
+            return [post([], inCallback: false)]
+        }
+        guard let current = head, current.ticket == ticket, current.claimed else { return [] }
         head = nil
         let key = current.work.key
         var effects: [Effect] = []
@@ -211,12 +237,12 @@ public struct TapRouting<Action: Hashable & Sendable, Payload: Sendable>: Sendab
         case .launcher:
             if !took {
                 launcherKeys.remove(key.code)
-                return [flush(prefix: [.key(key.payload, hyper: false)], inCallback: false)]
+                return [flush(prefix: [key.output], inCallback: false)]
             }
         case .snippet, .record, .ai:
             if !took {
                 swallowed.remove(key.code)
-                effects.append(post([.key(key.payload, hyper: false)], inCallback: false))
+                effects.append(post([key.output], inCallback: false))
             }
         }
         resume(now: now, into: &effects)
@@ -224,6 +250,8 @@ public struct TapRouting<Action: Hashable & Sendable, Payload: Sendable>: Sendab
     }
 
     private mutating func post(_ items: [Output], inCallback: Bool) -> Effect {
+        let items = lateReplays.isEmpty ? items : lateReplays + items
+        lateReplays = []
         guard !items.isEmpty else { return .none }
         if inCallback { return .post(items, marker: nil) }
         serial &+= 1
@@ -263,6 +291,9 @@ public struct TapRouting<Action: Hashable & Sendable, Payload: Sendable>: Sendab
     }
 
     private mutating func resume(now: Instant, into effects: inout [Effect]) {
+        if head == nil, replaying == nil, !lateReplays.isEmpty {
+            effects.append(post([], inCallback: false))
+        }
         while head == nil, replaying == nil, let key = followers.popFirst() {
             if reserved > 0 {
                 reserved -= 1
@@ -290,27 +321,44 @@ public struct TapRouting<Action: Hashable & Sendable, Payload: Sendable>: Sendab
         if case .repostAndFinish(let entries) = buffer.interrupt() {
             opening = nil
             intendedVisible = visible
-            prefix = entries.map { .key($0.payload, hyper: false) }
+            prefix = entries.map { $0.payload.output }
         }
-        if let head, !head.claimed {
-            followers.insert(head.work.key, at: followers.startIndex)
+        if let head {
+            let key = head.work.key
+            if head.claimed {
+                interruptedClaims[head.ticket] = InterruptedClaim(key: key, ownsRelease: key.input != .up)
+            } else {
+                followers.insert(key, at: followers.startIndex)
+            }
         }
         head = nil
         return flush(prefix: prefix, inCallback: inCallback)
     }
 
+    /// Remember a swallowed release for a possible late decline. A new
+    /// down takes ownership even when the previous release was missed.
+    private mutating func trackRelease(_ key: Stroke) {
+        guard !interruptedClaims.isEmpty, key.input != .autoRepeat,
+              let ticket = interruptedClaims.first(where: { $0.value.ownsRelease && $0.value.key.code == key.code })?.key
+        else { return }
+        interruptedClaims[ticket]?.ownsRelease = false
+        if key.input == .up { interruptedClaims[ticket]?.release = key.output }
+    }
+
     private mutating func flush(prefix: [Output], inCallback: Bool) -> Effect {
         var items = prefix
-        for key in followers {
-            // A trigger pressed before the wait may have been released
-            // behind it. Consume that release without generating Escape.
-            if key.code == heldTrigger, key.input != .down {
-                if key.input == .up {
-                    heldTrigger = nil
-                    hyper.release()
+        for var key in followers {
+            // Unrouted followers can contain both edges of a trigger.
+            // Apply them in order, without firing bindings or tap-Escape.
+            if key.replayHyper == nil {
+                if triggers.contains(key.code) || key.code == heldTrigger {
+                    _ = route(key, now: key.time, checkedAI: true)
+                    continue
                 }
-                continue
+                if key.input != .up { hyper.noteKeyWhileHeld() }
+                key.replayHyper = hyper.isHeld
             }
+            trackRelease(key)
             if key.input == .down {
                 launcherKeys.remove(key.code)
                 swallowed.remove(key.code)
@@ -321,7 +369,7 @@ public struct TapRouting<Action: Hashable & Sendable, Payload: Sendable>: Sendab
                 }
                 continue
             }
-            items.append(.key(key.payload, hyper: false))
+            items.append(key.output)
         }
         reserved = 0
         followers = []
@@ -333,6 +381,7 @@ public struct TapRouting<Action: Hashable & Sendable, Payload: Sendable>: Sendab
         replaying = nil
         interrupted = false
         let effect = interrupt(inCallback: true)
+        interruptedClaims.removeAll()
         hyper.release()
         secureHeld = false
         heldTrigger = nil
@@ -395,6 +444,9 @@ public struct TapRouting<Action: Hashable & Sendable, Payload: Sendable>: Sendab
             hyper.triggerDown(at: stroke.time)
             return .trigger(held: true, tapped: false, cancel: false, escape: false)
         }
+        var stroke = stroke
+        if stroke.replayHyper == nil { stroke.replayHyper = hyper.isHeld }
+        trackRelease(stroke)
         if input != .up { hyper.noteKeyWhileHeld() }
         if input == .down {
             swallowed.remove(code)
@@ -428,7 +480,7 @@ public struct TapRouting<Action: Hashable & Sendable, Payload: Sendable>: Sendab
             if intendedVisible && input == .autoRepeat { return ask(.launcher, stroke, now: now) }
             return .none
         }
-        if buffer.onInput(input, code: code, at: stroke.time, payload: stroke.payload) == .swallow {
+        if buffer.onInput(input, code: code, at: stroke.time, payload: stroke) == .swallow {
             return plan(generation, ready: false, now: now, inCallback: inCallback)
         }
         if intendedVisible && !capturing && !recording && input == .down {

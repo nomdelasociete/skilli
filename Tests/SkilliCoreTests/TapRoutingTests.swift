@@ -74,6 +74,106 @@ final class TapRoutingTests: XCTestCase {
         XCTAssertTrue(router.complete(first, took: true, now: first.deadline).isEmpty)
     }
 
+    func testOnlyLauncherGetsOneSecondForSlowFirstDraw() throws {
+        for live in [false, true] {
+            var router = try makeRouter()
+            _ = try summon(&router)
+            router.windowChanged(42, generation: 1)
+            if live { _ = router.plan(1, ready: true, now: start) }
+            let decision = router.receive(key(1))
+            let first = try ticket(live ? decision : router.plan(1, ready: true, now: start))
+            XCTAssertEqual(first.deadline, start + .seconds(1))
+            guard case .none = router.expire(first, now: start + .milliseconds(250)) else { return XCTFail() }
+            XCTAssertNotNil(router.claim(first, now: start + .milliseconds(999)))
+        }
+        var router = try makeRouter()
+        router.card = .interactive
+        let first = try ticket(router.receive(key(1)))
+        XCTAssertEqual(first.deadline, start + .milliseconds(250))
+    }
+
+    func testDeclineAfterInterruptReplaysOnceWithItsSwallowedRelease() throws {
+        for releaseBeforeInterrupt in [false, true] {
+            var router = try makeRouter()
+            router.snippetReturn = true
+            let first = try ticket(router.receive(key(1, enter)))
+            XCTAssertNotNil(router.claim(first, now: start))
+            if releaseBeforeInterrupt { _ = router.receive(key(2, enter, .up)) }
+            guard case .none = router.interrupt(inCallback: true) else { return XCTFail() }
+            if !releaseBeforeInterrupt {
+                guard case .none = router.receive(key(2, enter, .up)) else { return XCTFail() }
+            }
+            let result = router.complete(first, took: false, now: first.deadline)
+            let marker = try checkPost(XCTUnwrap(result.first), [1, 2])
+            XCTAssertTrue(router.complete(first, took: false, now: first.deadline).isEmpty)
+            XCTAssertTrue(router.acknowledge(marker, now: first.deadline).isEmpty)
+        }
+    }
+
+    func testLateDeclineWaitsForOutstandingReplayBeforeReturningPress() throws {
+        var router = try makeRouter()
+        router.recording = true
+        let first = try ticket(router.receive(key(1)))
+        XCTAssertNotNil(router.claim(first, now: start))
+        _ = router.receive(key(2, 6))
+        let marker = try checkPost(router.expire(first, now: first.deadline), [2])
+        XCTAssertTrue(router.complete(first, took: false, now: first.deadline).isEmpty)
+        XCTAssertEqual(router.replaying, marker)
+        _ = router.receive(key(3, 0, .up))
+        let down = try checkPost(XCTUnwrap(router.acknowledge(marker, now: start).first), [1])
+        let up = try checkPost(XCTUnwrap(router.acknowledge(down, now: start).first), [3])
+        XCTAssertTrue(router.acknowledge(up, now: start).isEmpty)
+    }
+
+    func testLateDeclineCannotTakeSameKeyFromNewerClaim() throws {
+        var router = try makeRouter()
+        router.recording = true
+        let first = try ticket(router.receive(key(1)))
+        XCTAssertNotNil(router.claim(first, now: start))
+        _ = router.interrupt(inCallback: false)
+        _ = router.receive(key(2, 0, .up))
+        let next = try ticket(router.receive(key(3)))
+        XCTAssertNotNil(router.claim(next, now: start))
+        XCTAssertTrue(router.complete(first, took: false, now: start).isEmpty)
+        let marker = try checkPost(XCTUnwrap(router.complete(next, took: true, now: start).first), [1, 2])
+        _ = router.acknowledge(marker, now: start)
+        guard case .none = router.receive(key(4, 0, .up)) else { return XCTFail() }
+    }
+
+    func testExpiredConsultPreservesHyperAcrossQueuedTriggerEdges() throws {
+        var router = try makeRouter()
+        router.card = .interactive
+        _ = router.receive(key(1, trigger))
+        let first = try ticket(router.receive(key(2, 6)))
+        _ = router.receive(key(3, trigger, .up))
+        _ = router.receive(key(4))
+        _ = router.receive(key(5, trigger))
+        _ = router.receive(key(6, 6))
+        _ = router.receive(key(7, trigger, .up))
+        let replay = router.expire(first, now: first.deadline)
+        try checkPost(replay, [2, 4, 6])
+        guard case .post(let keys, _) = replay, keys.count == 3,
+              case .key(2, true) = keys[0], case .key(4, false) = keys[1], case .key(6, true) = keys[2]
+        else { return XCTFail() }
+        XCTAssertFalse(router.hyper.isHeld)
+    }
+
+    func testBufferedHyperSurvivesTriggerReleaseAndLateDecline() throws {
+        var router = try makeRouter()
+        _ = try summon(&router)
+        _ = router.receive(key(1, trigger))
+        _ = router.receive(key(2, 6))
+        _ = router.receive(key(3, trigger, .up))
+        router.windowChanged(42, generation: 1)
+        let first = try ticket(router.plan(1, ready: true, now: start))
+        XCTAssertNotNil(router.claim(first, now: start))
+        _ = router.expire(first, now: first.deadline)
+        let result = router.complete(first, took: false, now: first.deadline)
+        guard case .post(let items, let marker?) = result.first, case .key(2, true) = items.first else { return XCTFail() }
+        _ = router.acknowledge(marker, now: start)
+        guard case .pass = router.receive(key(4, 6, .up)) else { return XCTFail() }
+    }
+
     func testClickUsesProxyAndDisableUsesMarker() throws {
         for click in [false, true] {
             var router = try makeRouter()

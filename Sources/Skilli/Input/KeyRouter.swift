@@ -291,7 +291,8 @@ final class KeyRouter {
         let queue = DispatchQueue.global(qos: .userInteractive)
         switch effect {
         case .consult(let ticket):
-            queue.asyncAfter(deadline: .now() + .milliseconds(250)) { [weak self] in
+            let delay = max(0, (ticket.deadline - .now).milliseconds / 1_000)
+            queue.asyncAfter(deadline: .now() + delay) { [weak self] in
                 guard let self else { return }
                 self.emit(self.routing.withLock { $0.expire(ticket, now: .now) })
             }
