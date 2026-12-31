@@ -32,7 +32,8 @@ images, files, and your screenshots too.
   While it searches, the list says so; keep typing to stop it.
 - **The preview** beside the list shows each copy as what it is: a link
   as a card (picture, title, site), a color as a swatch with its Hex, RGB
-  and HSL, an image with the text in it, a file's thumbnail.
+  and HSL, an image with the text in it, a file's thumbnail, code in its
+  colors.
 - **Pin** (**⌘K** → *Pin*) keeps a copy at the top of the list, under
   "Pinned", for as long as you want: it is not removed when older
   copies are. *Unpin* puts it back at its date.

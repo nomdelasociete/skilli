@@ -302,7 +302,8 @@ Everything you copy, and your screenshots, ready to paste again.
   down it; a copy made a moment before ✦C is already there.
 - **Previews** by kind: a link's card (picture, title, site), a color's
   swatch with Hex, RGB, HSL, an image with what SI sees and its words, a
-  file's thumbnail, an email, phone or address, code, long text.
+  file's thumbnail, an email, phone or address, code in its colors, long
+  text.
 - **Paste in Sequence** (✦K V): your last copies one after another, a key
   each, newest first. Started on copies selected in the history (⌘K):
   those, in the order copied.
@@ -775,7 +776,7 @@ Say what you want, in any app: skil.li answers, or does it for you.
   this form"), step by step, risky steps asked first; a form's sensitive
   details asked once, together.
 - **Ask on a Schedule**: "every Monday at 9am sum up my PRs".
-- **The card**: answers in Markdown, follow-ups with ⇥ (a changed text too:
+- **The card**: answers in Markdown, code in its colors, follow-ups with ⇥ (a changed text too:
   "plus formel", "keep the line breaks", then ↩ puts the new version in
   place), ⌘↩ continues the conversation in Claude Code or Codex.
 - **Your Rules**: what agents may do, in your words (Allow, Ask First,

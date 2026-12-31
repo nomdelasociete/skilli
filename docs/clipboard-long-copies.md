@@ -27,6 +27,9 @@ not shown or marked, and a part picked with the pointer
   characters. Nothing in view moves, what is picked stays picked.
 - The words searched are marked in each piece that comes; the first is
   scrolled to when nothing before it held one.
+- Code is colored piece by piece too (`SyntaxHighlight.Lexer` goes on
+  where it stopped), in temporary attributes, as the marks are: colors in
+  the text itself made each piece's layout three times as long.
 - Another row shown meanwhile: the pieces stop.
 - Only the history's text and code copies. The words read in an image
   stay as they were (50,000 characters at once).

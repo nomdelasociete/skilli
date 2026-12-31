@@ -14,7 +14,8 @@ final class SoftTile: NSView {
 }
 
 /// A preview's text in its tile: a long one fades out at the bottom
-/// instead of being cut through a line; code under its language's name.
+/// instead of being cut through a line; code in its colors
+/// (`SyntaxHighlight`), under its language's name.
 /// Parts marked `PreviewText.wash` sit on a rounded wash of that color.
 final class PreviewText: NSView {
     /// An `NSColor`: the rounded wash under these characters.
@@ -106,8 +107,11 @@ final class PreviewText: NSView {
     }
 
     /// How many places `mark` marked.
-    private(set) var markedCount = 0
-    private var firstMarked: NSRange?
+    var markedCount: Int { marks.count }
+    private var firstMarked: NSRange? { marks.first }
+    /// The places marked. The rest of a long text joins it after them:
+    /// they stay where they are.
+    private var marks: [NSRange] = []
 
     /// Self-test hook: the first place marked is in the part of the text
     /// in view.
@@ -126,18 +130,26 @@ final class PreviewText: NSView {
         return "mark y \(Int(rect.minY)), in view \(Int(textView.visibleRect.minY))–\(Int(textView.visibleRect.maxY)), text \(Int(textView.frame.height)) pt high, max \(Int(min(textView.maxSize.height, 99_999)))"
     }
 
+    /// Self-test hook: the colors in the code shown.
+    var codeColors: Set<NSColor> {
+        guard let layout = textView.layoutManager else { return [] }
+        return Set((0..<(textView.string as NSString).length).compactMap {
+            layout.temporaryAttribute(.foregroundColor, atCharacterIndex: $0, effectiveRange: nil) as? NSColor
+        })
+    }
+
     /// Marks every place a word of `words` is in the text shown (the
     /// history's search), and with `moving` scrolls the first into view.
     /// Temporary attributes: the text itself, and what is picked in it,
     /// stay as they are.
     func mark(_ words: String, moving: Bool) {
         guard let layout = textView.layoutManager else { return }
-        let whole = NSRange(location: 0, length: (textView.string as NSString).length)
-        layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: whole)
+        // Only where a mark is: over the whole of a long code, each of its
+        // colors would be gone through (8 ms for 200,000 characters).
+        for range in marks { layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: range) }
         let string = textView.string
         let found = words.isEmpty ? [] : ClipboardSearch.ranges(of: words, in: string).map { NSRange($0, in: string) }
-        markedCount = found.count
-        firstMarked = found.first
+        marks = found
         markedWords = words
         for range in found {
             layout.addTemporaryAttribute(.backgroundColor, value: NSColor.systemYellow.withAlphaComponent(0.35), forCharacterRange: range)
@@ -153,6 +165,9 @@ final class PreviewText: NSView {
     private var markedWords = ""
     /// The text asked for last, as given: the same again keeps its place.
     private var source: NSAttributedString?
+    /// Colors the code shown, each piece as it joins the text; nil for
+    /// prose, and once the whole is there.
+    private var lexer: SyntaxHighlight.Lexer?
     /// One more for each text shown: a rest that comes for another is dropped.
     private var shows = 0
     /// Self-test hooks: the rest of a long text is still to come; the
@@ -162,11 +177,11 @@ final class PreviewText: NSView {
     private(set) var restTook: Duration = .zero
     private(set) var restLaps = ""
 
-    /// Plain text, monospaced when it is code. `keeping`: the same copy
-    /// shown again keeps its place and what is picked in it.
+    /// Plain text; code monospaced and in its colors. `keeping`: the same
+    /// copy shown again keeps its place and what is picked in it.
     func show(_ text: String, code: Bool, language: String?, limit: Int = 4_000, whole: Int = 0, keeping: Bool = false) {
         show(NSAttributedString(string: text, attributes: Self.attributes(code: code)), language: language, limit: limit, whole: whole,
-             keeping: keeping)
+             keeping: keeping, colored: code)
     }
 
     /// `limit` characters at once (the preview shows in well under a
@@ -175,7 +190,8 @@ final class PreviewText: NSView {
     /// turns, in place: nothing in view moves, what is picked stays
     /// picked, and the words marked are marked in it too (the first
     /// scrolled to when nothing before it held one).
-    func show(_ text: NSAttributedString, language name: String?, limit: Int = 4_000, whole: Int = 0, keeping: Bool = false) {
+    func show(_ text: NSAttributedString, language name: String?, limit: Int = 4_000, whole: Int = 0, keeping: Bool = false,
+              colored: Bool = false) {
         language.stringValue = name ?? ""
         language.isHidden = name == nil
         languageLine.isHidden = name == nil
@@ -185,11 +201,20 @@ final class PreviewText: NSView {
         shows += 1
         restPending = false
         let head = Self.cut(text, at: limit)
+        // `head !== text`: it was cut, and ends with "…".
+        let isCut = head !== text
+        lexer = colored ? SyntaxHighlight.Lexer(text.string, language: name, limit: max(limit, whole)) : nil
         textView.textStorage?.setAttributedString(head)
+        // Nothing of the text before: neither its marks nor its colors.
+        marks = []
+        textView.layoutManager?.setTemporaryAttributes([:], forCharacterRange: NSRange(location: 0, length: head.length))
+        color(upTo: isCut ? head.length - 1 : head.length)
         textView.setSelectedRange(NSRange(location: 0, length: 0))
         textView.scroll(.zero)
-        // `head !== text`: it was cut, and ends with "…".
-        guard whole > limit, head !== text else { return }
+        guard whole > limit, isCut else {
+            lexer = nil
+            return
+        }
         restPending = true
         restTook = .zero
         join(Self.cut(text, at: whole), from: head.length - 1, show: shows, began: .now, pieces: 0)
@@ -202,6 +227,20 @@ final class PreviewText: NSView {
         shows += 1
         restPending = false
         source = nil
+        lexer = nil
+    }
+
+    /// Colors the code shown up to `end`, from where the last call
+    /// stopped. Temporary attributes, as the words marked (another
+    /// attribute, so neither undoes the other): the colors change nothing
+    /// in the layout, which took three times as long with them in the
+    /// text itself (a piece of a long copy: 2.8 → 8.4 ms).
+    private func color(upTo end: Int) {
+        guard let layout = textView.layoutManager, let spans = lexer?.spans(upTo: end) else { return }
+        for span in spans {
+            guard let color = Theme.Syntax.color(span.kind) else { continue }
+            layout.addTemporaryAttribute(.foregroundColor, value: color, forCharacterRange: span.nsRange)
+        }
     }
 
     /// A piece of the rest joins the text on each turn of the main
@@ -224,6 +263,7 @@ final class PreviewText: NSView {
             if !last { part.append(NSAttributedString(string: "…", attributes: all.attributes(at: end - 1, effectiveRange: nil))) }
             storage.replaceCharacters(in: NSRange(location: from, length: 1), with: part)
             self.textView.layoutManager?.ensureLayout(forCharacterRange: NSRange(location: from, length: part.length))
+            self.color(upTo: end)
             // The words marked, in what just came too; the first scrolled
             // to when nothing before held one.
             let hadMark = self.firstMarked != nil
@@ -232,6 +272,7 @@ final class PreviewText: NSView {
             self.restTook = max(self.restTook, ContinuousClock.now - start)
             guard !last else {
                 self.restPending = false
+                self.lexer = nil
                 self.restLaps = "\(pieces + 1) pieces in \((ContinuousClock.now - began).compact)"
                 return
             }

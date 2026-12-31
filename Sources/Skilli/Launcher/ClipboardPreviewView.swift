@@ -84,6 +84,7 @@ final class ClipboardPreviewView: NSView {
     var restPending: Bool { text.restPending }
     var restTook: Duration { text.restTook }
     var restLaps: String { text.restLaps }
+    var codeColors: Set<NSColor> { text.isHidden ? [] : text.codeColors }
     var selectedText: String? { text.selectedText }
     @discardableResult
     func clearSelection() -> Bool { text.isHidden ? false : text.clearSelection() }

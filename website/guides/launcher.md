@@ -21,7 +21,8 @@ pins, saying so: "Command · in Figma". Unused for a month, it fades.
   "Paste ↩", "Join ↩".
 - **⌘↩** does its second action (for a file: show it in Finder).
 - **↑ ↓** or **⌃N ⌃P** move. **↑** in the empty field brings back your
-  recent searches.
+  recent searches. The list fades at its top or bottom while more rows
+  are there.
 - **⌘1** to **⌘9** open the first nine rows shown, as ↩ on them. Hold ⌘
   to see each row's number. Not in the Catalog (`?`), whose
   rows show their own keys, nor in the emoji and GIF grids.

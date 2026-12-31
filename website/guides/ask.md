@@ -26,7 +26,8 @@ is kept. Unsure between two things, it asks which.
 
 ## The card
 
-- Answers are written as they come, with formatting.
+- Answers are written as they come, with formatting; blocks of code in
+  their colors.
 - **⇥** asks a follow-up in the same conversation.
 - **↩** does what the card offers (put the text in place, run the
   action).

@@ -645,6 +645,8 @@ final class LauncherController: NSObject {
     var gifQuery: String { searchField.stringValue.trimmingCharacters(in: .whitespaces) }
     var isSearchingGIFs: Bool { gifPending != nil || (mode == .gifs && gifBrowse == nil) }
     private var listScroll: NSScrollView?
+    /// The rows fade at an edge that hides more of them.
+    private var listFade: ScrollEdgeFade?
     /// Self-test hooks: the preview, and whether rows came by meaning.
     var clipboardPreview: ClipboardPreviewView { clipPreview }
     var isShowingMeaning: Bool { meaning != nil && meaning?.query == searchField.stringValue }
@@ -5108,6 +5110,7 @@ final class LauncherController: NSObject {
         scrollView.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(listScrolled), name: NSView.boundsDidChangeNotification,
                                                object: scrollView.contentView)
+        listFade = ScrollEdgeFade(scrollView, table: tableView)
 
         emptyState.font = Theme.Font.rowTitle
         emptyState.textColor = .tertiaryLabelColor
@@ -5625,6 +5628,7 @@ extension LauncherController: NSTableViewDataSource, NSTableViewDelegate {
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
+        listFade?.update()
         showOlderClips()
         if mode == .emoji { showEmojiSelection() }
         if mode == .gifs { showGIFSelection() }
